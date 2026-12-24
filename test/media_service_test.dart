@@ -28,7 +28,7 @@ void main() {
     await Supabase.initialize(
       url: 'https://example.supabase.co',
       publishableKey: 'sb_publishable_test',
-      authOptions: const FlutterAuthClientOptions(
+      authOptions: FlutterAuthClientOptions(
         autoRefreshToken: false,
         localStorage: const EmptyLocalStorage(),
         pkceAsyncStorage: _MemoryPkceStorage(),
