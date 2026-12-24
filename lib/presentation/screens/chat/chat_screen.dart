@@ -484,15 +484,6 @@ class _ChatScreenState extends State<ChatScreen> {
         contentType: xfile.mimeType ?? 'image/jpeg',
       );
 
-      if (url == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Failed to upload image'), backgroundColor: SparrowColors.error, behavior: SnackBarBehavior.floating),
-          );
-        }
-        return;
-      }
-
       await SupabaseService().client.from(SparrowConstants.tableMessages).insert({
         'conversation_id': widget.conversationId,
         'sender_id': currentUserId,

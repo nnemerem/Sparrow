@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: write
 
@@ -41,11 +45,18 @@ jobs:
           fi
           echo "Supabase build secrets are configured."
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Install dependencies and verify the committed lockfile
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph."
+            exit 1
+          fi
 
       - name: Verify Flutter analyze
-        run: flutter analyze --no-fatal-infos
+        run: flutter analyze --no-pub
 
       - name: Setup CocoaPods
         run: |
@@ -57,7 +68,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          flutter build ipa --release \
+          flutter build ipa --release --no-pub \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
             --export-options-plist=ios/ExportOptions.plist

@@ -8,6 +8,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
   checks: write
@@ -38,20 +42,25 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Install dependencies
+      - name: Install dependencies and verify the committed lockfile
         run: |
-          set -o pipefail
+          set -euo pipefail
           flutter pub get 2>&1 | tee diag.txt
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee -a diag.txt
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph."
+            exit 1
+          fi
 
       - name: Analyze
         run: |
           set -o pipefail
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings 2>&1 | tee -a diag.txt
+          flutter analyze --no-pub 2>&1 | tee -a diag.txt
 
       - name: Test
         run: |
           set -o pipefail
-          flutter test 2>&1 | tee -a diag.txt
+          flutter test --no-pub 2>&1 | tee -a diag.txt
 
       - name: Upload complete failure diagnostics
         if: ${{ failure() }}
@@ -68,6 +77,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -s diag.txt ]; then echo "(see the failed step in the Actions log)" > diag.txt; fi
-          tail -n 100 diag.txt | cut -c1-400 > diag.final || true
-          jq -n --rawfile t diag.final --arg sha "${{ github.sha }}" '{name:"CI diagnostics",head_sha:$sha,status:"completed",conclusion:"failure",output:{title:"CI diagnostics",summary:"Tail of the failed step; download sparrow-ci-diagnostics for the complete log.",text:$t}}' > diag.json
-          gh api -X POST "repos/${{ github.repository }}/check-runs" --input diag.json > /dev/null && echo "diagnostics recorded" || echo "diagnostics upload failed"
+          tail -c 60000 diag.txt > diag.final || true
+          jq -n --rawfile t diag.final --arg sha "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{name:"CI diagnostics",head_sha:$sha,details_url:$url,status:"completed",conclusion:"failure",output:{title:"CI diagnostics",summary:"Actual dependency, analysis, or test failure; download sparrow-ci-diagnostics for the complete log.",text:$t}}' > diag.json
+          gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input diag.json > /dev/null || echo "Diagnostics upload failed; inspect the Actions logs."

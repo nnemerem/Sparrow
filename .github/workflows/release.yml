@@ -1,20 +1,34 @@
 name: Release
 
-# Builds the release APK on tag push (or manually), uploads the artifact,
-# and — on tag push — creates/updates the GitHub Release with the APK.
-# Failures publish a "Release diagnostics" check-run with the tail of the
-# error, readable via the API.
+# Builds and tests the release APK on tag push or manual dispatch. Manual runs
+# upload an Actions artifact only by default; publishing requires explicit
+# opt-in and existing releases require a separate overwrite confirmation.
+# A final diagnostics step preserves the actual failure in a check run.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag to attach the APK to (e.g. v1.0.0)
+      publish_release:
+        description: 'Create/update a GitHub Release after all checks and the APK build pass'
         required: true
-        default: 'v1.0.0'
+        default: false
+        type: boolean
+      tag:
+        description: 'Semver tag required when publishing (for example v1.0.15)'
+        required: false
+        default: ''
         type: string
+      overwrite_existing:
+        description: 'Explicitly allow replacing app-release.apk on an existing tag'
+        required: true
+        default: false
+        type: boolean
+
+defaults:
+  run:
+    shell: bash
 
 permissions:
   contents: write
@@ -30,37 +44,58 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Flutter SDK (stable)
+      - name: Setup Flutter 3.50.3
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Validate release target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          PUBLISH_RELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
+          OVERWRITE_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.overwrite_existing == true }}
         run: |
-          set -o pipefail
-          tee diag.txt <<< "Downloading Flutter SDK (resolving from releases_linux.json)..."
-          MANIFEST_URL="https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json"
-          MANIFEST_BASE="https://storage.googleapis.com/flutter_infra_release/releases"
-          JSON=$(curl -fsSL --connect-timeout 15 --retry 5 "$MANIFEST_URL" 2>&1) || { echo "MANIFEST DOWNLOAD FAILED" | tee diag.txt; cat diag.txt; exit 1; }
-          echo "$JSON" > /tmp/manifest.json
-          URL=$(echo "$JSON" | jq -r '[.releases[] | select(.channel == "stable") | select(.dart_sdk_arch == "x64" or (.dart_sdk_arch == null))][0].archive' 2>&1) || { echo "JQ PARSE FAILED" | tee -a diag.txt; exit 1; }
-          if [ -z "$URL" ] || [ "$URL" = "null" ]; then
-            echo "NO STABLE x64 ARCHIVE FOUND IN MANIFEST" | tee -a diag.txt
-            exit 1
-          fi
-          echo "Resolved stable archive: $URL" | tee -a diag.txt
-          FULL_URL="$MANIFEST_BASE/$URL"
-          curl --connect-timeout 15 --retry 5 -fSL "$FULL_URL" -o /tmp/flutter.tar.xz > diag.txt 2>&1 || true
-          cat diag.txt
-          if [ ! -s /tmp/flutter.tar.xz ]; then
-            echo "FLUTTER SDK DOWNLOAD FAILED" | tee -a diag.txt
-            exit 1
-          fi
-          sudo mkdir -p /opt/flutter
-          sudo tar -xJf /tmp/flutter.tar.xz -C /opt/flutter --strip-components=1 >> diag.txt 2>&1 || { echo "FLUTTER SDK EXTRACT FAILED" | tee -a diag.txt; exit 1; }
-          if [ ! -d /opt/flutter/bin ]; then
-            echo "FLUTTER SDK EXTRACT FAILED (no bin dir)" | tee -a diag.txt
-            exit 1
-          fi
-          sudo chown -R $USER /opt/flutter
-          echo "/opt/flutter/bin" >> $GITHUB_PATH
-          git config --global --add safe.directory /opt/flutter
-          /opt/flutter/bin/flutter --version 2>&1 | tee -a diag.txt
+          set -euo pipefail
+          {
+            if [ "$PUBLISH_RELEASE" != "true" ]; then
+              echo "Manual build only; no tag or GitHub Release will be created."
+              exit 0
+            fi
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+              echo "::error::Publishing requires a semver tag such as v1.0.15."
+              exit 1
+            fi
+            permission=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.push // false')
+            if [ "$permission" != "true" ]; then
+              echo "::error::The release token cannot write repository contents."
+              exit 1
+            fi
+            set +e
+            release_check=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1)
+            release_status=$?
+            set -e
+            if [ "$release_status" -eq 0 ]; then
+              if [ "$OVERWRITE_EXISTING" != "true" ]; then
+                echo "::error::Release $RELEASE_TAG already exists. Choose a new tag or explicitly enable overwrite_existing."
+                exit 1
+              fi
+              if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+                echo "::error::Refusing to overwrite an existing release from a tag push. Use a manual, explicitly confirmed dispatch."
+                exit 1
+              fi
+              echo "Validated explicit overwrite of $RELEASE_TAG."
+            else
+              if ! grep -q 'Not Found' <<< "$release_check"; then
+                printf '%s\n' "$release_check"
+                echo "::error::Could not verify the release target."
+                exit 1
+              fi
+              echo "Validated new release tag $RELEASE_TAG."
+            fi
+          } 2>&1 | tee release-target.log
 
       - name: Setup Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -132,27 +167,34 @@ jobs:
           print('GitHub Supabase URL resolves and matches the anon key project (when key contains a project ref).')
           PY
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Install dependencies and verify the committed lockfile
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee pubspec-lock.diff
+            echo "::error::pubspec.lock is stale. Commit the dependency resolution shown above; do not ignore it."
+            exit 1
+          fi
 
       - name: Regenerate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Analyze Dart code
+      - name: Analyze all Dart code
         run: |
-          flutter analyze lib/presentation/screens/moderation/appeals_screen.dart lib/presentation/screens/moderation/moderation_queue_screen.dart lib/services/supabase_service.dart 2>&1 | tee analyze.log || true
+          set -o pipefail
+          flutter analyze --no-pub 2>&1 | tee analyze.log
 
-      - name: Verify Supabase dart-defines are compiled into Dart environment
+      - name: Run all Flutter tests with the release configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          flutter test \
+          set -o pipefail
+          flutter test --no-pub \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
-            test/supabase_build_config_test.dart \
-            test/auth_error_message_test.dart \
-            test/sparrow_constants_test.dart
+            2>&1 | tee test.log
 
       - name: Build APK (release)
         env:
@@ -160,7 +202,7 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -o pipefail
-          flutter build apk --release \
+          flutter build apk --release --no-pub \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" 2>&1 | tee build.log
 
@@ -173,46 +215,85 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      - name: Upload build log
+      - name: Upload build and test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sparrow-build-log
-          path: build.log
+          path: |
+            build.log
+            analyze.log
+            test.log
+            pubspec-lock.diff
+            release-target.log
+            release.log
           if-no-files-found: ignore
           retention-days: 90
 
+      - name: Publish GitHub Release
+        if: ${{ !failure() && (github.event_name != 'workflow_dispatch' || inputs.publish_release == true) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          OVERWRITE_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.overwrite_existing == true }}
+        run: |
+          set -euo pipefail
+          {
+            apk="build/app/outputs/flutter-apk/app-release.apk"
+            test -s "$apk"
+            set +e
+            release_check=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>&1)
+            release_status=$?
+            set -e
+            if [ "$release_status" -eq 0 ]; then
+              if [ "$OVERWRITE_EXISTING" != "true" ] || [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+                echo "::error::Refusing to overwrite $RELEASE_TAG without explicit manual confirmation."
+                exit 1
+              fi
+              gh release upload "$RELEASE_TAG" "$apk" --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              if ! grep -q 'Not Found' <<< "$release_check"; then
+                printf '%s\n' "$release_check"
+                exit 1
+              fi
+              if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+                gh release create "$RELEASE_TAG" "$apk" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --target "$GITHUB_SHA" \
+                  --title "Sparrow $RELEASE_TAG" \
+                  --generate-notes
+              else
+                gh release create "$RELEASE_TAG" "$apk" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --title "Sparrow $RELEASE_TAG" \
+                  --generate-notes
+              fi
+            fi
+          } 2>&1 | tee release.log
+
       - name: Diagnostics on failure
-        if: failure()
+        if: ${{ always() && failure() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          { [ -f diag.txt ] && cat diag.txt; [ -f build.log ] && tail -n 100 build.log; } > diag.final || true
-          if [ ! -s diag.final ]; then echo "(see the failed step in the Actions log)" > diag.final; fi
-          tail -n 100 diag.final | cut -c1-400 > diag.txt || true
-          jq -n --rawfile t diag.txt --arg sha "${{ github.sha }}" '{name:"Release diagnostics",head_sha:$sha,status:"completed",conclusion:"failure",output:{title:"Release diagnostics",summary:"Tail of the failed build.",text:$t}}' > diag.json
-          gh api -X POST "repos/${{ github.repository }}/check-runs" --input diag.json > /dev/null && echo "diagnostics recorded" || echo "diagnostics upload failed"
-
-      - name: Upload APK (manual dispatch)
-        if: ${{ github.event_name == 'workflow_dispatch' && !failure() }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if [ -n "$RELEASE_TAG" ]; then
-            gh release upload "$RELEASE_TAG" build/app/outputs/flutter-apk/app-release.apk --clobber --repo ${{ github.repository }}
-          else
-            echo "No tag provided — skipping release upload"
+          set -u
+          {
+            for file in release-target.log pubspec-lock.diff analyze.log test.log build.log release.log diag.txt; do
+              if [ -f "$file" ]; then
+                printf '\n===== %s (last 7000 bytes) =====\n' "$file"
+                tail -c 7000 "$file"
+              fi
+            done
+            printf '\n===== Dependency manifest diff =====\n'
+            git diff -- pubspec.yaml pubspec.lock || true
+          } > diag.final 2>&1 || true
+          if [ ! -s diag.final ]; then
+            echo "See the failed step in the Actions log." > diag.final
           fi
-
-      - name: Create Release (tag push)
-        if: startsWith(github.ref, 'refs/tags/') && !failure()
-        run: |
-          gh release create "${{ github.ref_name }}" \
-            build/app/outputs/flutter-apk/app-release.apk \
-            --title "Sparrow ${{ github.ref_name }}" \
-            --generate-notes --latest || \
-          gh release upload "${{ github.ref_name }}" \
-            build/app/outputs/flutter-apk/app-release.apk --clobber
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tail -c 60000 diag.final > diag.txt
+          jq -n --rawfile t diag.txt \
+            --arg sha "$GITHUB_SHA" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{name:"Release diagnostics",head_sha:$sha,details_url:$url,status:"completed",conclusion:"failure",output:{title:"Release diagnostics",summary:"Actual dependency, analysis, test, build, or release failure.",text:$t}}' \
+            > diag.json
+          gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input diag.json > /dev/null || echo "Diagnostics upload failed; inspect the Actions logs."

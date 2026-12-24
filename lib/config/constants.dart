@@ -43,8 +43,6 @@ class SparrowConstants {
   static const String routeFollowRequests = '/profile/follow-requests';
   static const String routeNotificationPreferences =
       '/profile/notification-preferences';
-  static const String routeDeactivateAccount = '/profile/deactivate-account';
-  static const String routeDeleteAccount = '/profile/delete-account';
   static const String routeHiddenWords = '/profile/hidden-words';
   static const String routeCommentFilters = '/profile/comment-filters';
   static const String routeAppPreferences = '/profile/preferences';
@@ -146,11 +144,6 @@ class SparrowConstants {
   static const Duration animationNormal = Duration(milliseconds: 250);
   static const Duration animationSlow = Duration(milliseconds: 350);
 
-  // Default placeholder images
-  static const String placeholderAvatar = 'https://api.dicebear.com/7.x/avataaars/svg?seed=';
-  static const String placeholderChirp = 'https://picsum.photos/seed/sparrow/614/614';
-  static const String placeholderReel = 'https://picsum.photos/seed/sparrow_reel/340/600';
-
   // Regex patterns
   static final RegExp usernameRegex = RegExp(r'^[a-zA-Z0-9._]{1,30}$');
   static final RegExp emailRegex = RegExp(r'^[\w.+-]+@([\w-]+\.)+[\w-]{2,}$');
@@ -167,10 +160,4 @@ class SparrowConstants {
   // Creator tools routes
   static const String routeCreatorDashboard = '/profile/creator/dashboard';
   static const String routeCreatorInsights = '/profile/creator/insights';
-  static const String routeCreatorScheduled = '/profile/creator/scheduled';
-  static const String routeAccountSwitching = '/profile/creator/account-switching';
-
-  // Creator tools tables
-  static const String tableCreatorInsights = 'creator_insights';
-  static const String tableScheduledPosts = 'scheduled_posts';
 }

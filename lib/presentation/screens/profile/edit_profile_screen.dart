@@ -228,7 +228,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         displayName: _displayNameController.text.trim(),
         bio: _bioController.text.trim(),
         avatarUrl: newAvatarUrl,
-        website: _websiteController.text.trim().isEmpty ? null : _websiteController.text.trim(),
+        website: _websiteController.text.trim().isEmpty
+            ? null
+            : _websiteController.text.trim(),
+        clearAvatar: newAvatarUrl == null,
+        clearWebsite: _websiteController.text.trim().isEmpty,
       );
 
       if (mounted) {

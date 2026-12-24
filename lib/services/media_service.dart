@@ -1,12 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Which media provider the app uses to construct media URLs.
-///
-/// Configured at build time via --dart-define=MEDIA_PROVIDER=<name>.
-///
-/// - `supabase` (default): Supabase Storage public URLs (existing behaviour)
-/// - `cloudflare`:  Cloudflare R2 / CDN — avatars & media served through the CDN domain
-/// - `cloudinary`: Cloudinary — avatars/media with image transformations
+/// Media delivery provider selected at compile time with MEDIA_PROVIDER.
 enum MediaProvider {
   supabase,
   cloudflare,
@@ -14,25 +8,24 @@ enum MediaProvider {
 
   static MediaProvider from(String value) {
     switch (value.trim().toLowerCase()) {
+      case '':
+      case 'supabase':
+        return MediaProvider.supabase;
       case 'cloudflare':
         return MediaProvider.cloudflare;
       case 'cloudinary':
         return MediaProvider.cloudinary;
       default:
-        return MediaProvider.supabase;
+        throw ArgumentError.value(value, 'MEDIA_PROVIDER');
     }
   }
 }
 
-/// Provider-aware URL construction for media.
+/// Constructs delivery URLs. Uploads remain in Supabase Storage.
 ///
-/// UPLOADS still go through Supabase Storage (that is where assets live today).
-/// This layer decides how media is **served** — it does not move upload logic.
-///
-/// Configured at build time via:
-///   --dart-define=MEDIA_PROVIDER=supabase|cloudflare|cloudinary
-///   --dart-define=CLOUDFLARE_CDN_BASE_URL=https://cdn.example.com
-///   --dart-define=CLOUDINARY_CLOUD_NAME=<cloud>
+/// Optional CDN providers require their corresponding compile-time
+/// configuration. Missing or invalid configuration throws instead of returning
+/// a fabricated URL or silently switching providers.
 class MediaService {
   MediaService();
 
@@ -40,43 +33,44 @@ class MediaService {
         const String.fromEnvironment('MEDIA_PROVIDER', defaultValue: 'supabase'),
       );
 
-  static String? get cloudinaryCloudName => const String.fromEnvironment(
-    'CLOUDINARY_CLOUD_NAME',
-    defaultValue: '',
-  );
+  static String get cloudinaryCloudName => const String.fromEnvironment(
+        'CLOUDINARY_CLOUD_NAME',
+        defaultValue: '',
+      );
 
-  static String? get cloudflareCdnBaseUrl => const String.fromEnvironment(
-    'CLOUDFLARE_CDN_BASE_URL',
-    defaultValue: '',
-  );
+  static String get cloudflareCdnBaseUrl => const String.fromEnvironment(
+        'CLOUDFLARE_CDN_BASE_URL',
+        defaultValue: '',
+      );
 
-  /// Public URL for a media path inside a bucket.
-  ///
-  /// If the stored URL is already absolute (starts with http:// or
-  /// https://) it is returned unchanged — this keeps rows written under the
-  /// old provider valid.
   static String getPublicUrl({
     required String bucket,
     required String path,
   }) {
+    if (bucket.trim().isEmpty || path.trim().isEmpty) {
+      throw ArgumentError('A bucket and media path are required.');
+    }
     if (path.startsWith('http://') || path.startsWith('https://')) {
       return path;
     }
 
     switch (provider) {
       case MediaProvider.cloudflare:
-        final base = cloudflareCdnBaseUrl;
-        if (base != null && base.isNotEmpty) {
-          return '${base.replaceAll(RegExp(r'/+$'), '')}/$path';
+        final base = cloudflareCdnBaseUrl.trim();
+        final uri = Uri.tryParse(base);
+        if (uri == null ||
+            uri.scheme != 'https' ||
+            uri.host.isEmpty ||
+            uri.host == 'example.com' ||
+            uri.host.endsWith('.example.com')) {
+          throw StateError(
+            'CLOUDFLARE_CDN_BASE_URL must be a valid HTTPS CDN origin.',
+          );
         }
-        return _supabaseUrl(bucket, path);
+        return '${base.replaceAll(RegExp(r'/+$'), '')}/$path';
       case MediaProvider.cloudinary:
-        final cloudName = cloudinaryCloudName;
-        if (cloudName != null && cloudName.isNotEmpty && !cloudName.contains('your-cloud-name')) {
-          return 'https://res.cloudinary.com/$cloudName/image/upload/$path';
-        }
-        return _supabaseUrl(bucket, path);
-      default:
+        return _cloudinaryUrl(path, transformation: null);
+      case MediaProvider.supabase:
         return _supabaseUrl(bucket, path);
     }
   }
@@ -89,26 +83,35 @@ class MediaService {
     if (path.startsWith('http://') || path.startsWith('https://')) {
       return path;
     }
-
     if (provider == MediaProvider.cloudinary) {
-      final cloudName = cloudinaryCloudName;
-      if (cloudName != null && cloudName.isNotEmpty && !cloudName.contains('your-cloud-name')) {
-        final safeSize = size.clamp(16, 1024);
-        return 'https://res.cloudinary.com/$cloudName/image/upload/'
-            'w_$safeSize,h_$safeSize,r_fill,c_thumb/$path';
-      }
+      final safeSize = size.clamp(16, 1024);
+      return _cloudinaryUrl(
+        path,
+        transformation: 'w_$safeSize,h_$safeSize,r_fill,c_thumb',
+      );
     }
-
     return getPublicUrl(bucket: bucket, path: path);
   }
 
-  static String _supabaseUrl(String bucket, String path) {
-    try {
-      return Supabase.instance.client.storage.from(bucket).getPublicUrl(path);
-    } catch (_) {
-      // Supabase not initialized (e.g. in unit tests) — return a placeholder
-      // URL so callers don't crash. The real URL is resolved at runtime.
-      return 'https://supabase.co/storage/v1/object/public/$bucket/$path';
+  static String _cloudinaryUrl(
+    String path, {
+    required String? transformation,
+  }) {
+    final cloudName = cloudinaryCloudName.trim();
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(cloudName) ||
+        cloudName == 'your-cloud-name') {
+      throw StateError('CLOUDINARY_CLOUD_NAME is missing or invalid.');
     }
+    final prefix = transformation == null ? '' : '$transformation/';
+    return 'https://res.cloudinary.com/$cloudName/image/upload/$prefix$path';
+  }
+
+  static String _supabaseUrl(String bucket, String path) {
+    if (!Supabase.isInitialized) {
+      throw StateError(
+        'Supabase must be initialized before constructing a Storage URL.',
+      );
+    }
+    return Supabase.instance.client.storage.from(bucket).getPublicUrl(path);
   }
 }

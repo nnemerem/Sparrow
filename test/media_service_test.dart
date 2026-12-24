@@ -1,7 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/services/media_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    await Supabase.initialize(
+      url: 'https://example.supabase.co',
+      publishableKey: 'sb_publishable_test',
+      authOptions: const FlutterAuthClientOptions(
+        autoRefreshToken: false,
+        persistSession: false,
+        detectSessionInUri: false,
+      ),
+    );
+  });
+
   group('MediaService.provider', () {
     test('defaults to supabase', () {
       expect(MediaService.provider, MediaProvider.supabase);
@@ -23,6 +38,13 @@ void main() {
         path: 'http://example.com/media/abc.png',
       );
       expect(url, 'http://example.com/media/abc.png');
+    });
+
+    test('rejects an empty media path instead of fabricating a URL', () {
+      expect(
+        () => MediaService.getPublicUrl(bucket: 'posts', path: ''),
+        throwsArgumentError,
+      );
     });
   });
 

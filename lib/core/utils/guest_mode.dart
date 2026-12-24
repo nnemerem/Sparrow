@@ -12,12 +12,11 @@ class GuestMode {
     return session.user.isAnonymous;
   }
 
-  /// Create a temporary guest session for demo purposes
+  /// Create a persistent, anonymous Supabase Auth session for guest browsing.
   static Future<void> enterGuestMode(BuildContext context) async {
     try {
-      // Sign in anonymously or create a guest session
-      // For demo purposes, we'll use Supabase anonymous auth to create a real session
-      // that persists and works with the router redirect logic
+      // Anonymous Auth is a real Supabase session. Router and RLS checks use
+      // User.isAnonymous to keep creation and other member actions restricted.
       await Supabase.instance.client.auth.signInAnonymously();
       
       // Navigate to feed directly

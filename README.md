@@ -50,7 +50,7 @@ docs/                     Product parity, setup, operations and release notes
 
 ## Local development
 
-Prerequisites: Flutter SDK compatible with `pubspec.yaml`, Dart (bundled with Flutter), and access to a configured Supabase project.
+Prerequisites: Flutter **3.44.0 or newer** with Dart **3.12.0 or newer** (CI pins Flutter **3.50.3**), and access to a configured Supabase project. Older SDKs are not compatible with the committed dependency graph.
 
 ```bash
 flutter pub get

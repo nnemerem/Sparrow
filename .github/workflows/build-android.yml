@@ -18,6 +18,10 @@ on:
         default: false
         type: boolean
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
@@ -146,13 +150,20 @@ jobs:
           set -o pipefail
           bash ops/ci/supabase-public-smoke.sh 2>&1 | tee supabase-smoke.log
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Install dependencies and verify the committed lockfile
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee pubspec-lock.diff
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph."
+            exit 1
+          fi
 
       - name: Analyze Dart sources
         run: |
           set -o pipefail
-          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+          flutter analyze --no-pub 2>&1 | tee analyze.log
 
       - name: Run Flutter tests with the APK public configuration
         env:
@@ -165,7 +176,7 @@ jobs:
           # connection checks are skipped for those runs.
           test_url="${SUPABASE_URL:-https://your-project.supabase.co}"
           test_key="${SUPABASE_ANON_KEY:-your-anon-key-here}"
-          flutter test \
+          flutter test --no-pub \
             --dart-define="SUPABASE_URL=$test_url" \
             --dart-define="SUPABASE_ANON_KEY=$test_key" \
             2>&1 | tee test.log
@@ -177,7 +188,7 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
-          flutter build apk --release \
+          flutter build apk --release --no-pub \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
             2>&1 | tee build.log
@@ -202,6 +213,7 @@ jobs:
           name: sparrow-build-diagnostics
           path: |
             supabase-smoke.log
+            pubspec-lock.diff
             analyze.log
             test.log
             build.log

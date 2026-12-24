@@ -184,9 +184,6 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         bytes: bytes,
         contentType: 'video/mp4',
       );
-      if (videoUrl == null || videoUrl.isEmpty) {
-        throw StateError('Video upload did not return a playable URL.');
-      }
 
       String? thumbnailUrl;
       if (_selectedCover != null) {
@@ -198,9 +195,6 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           bytes: coverBytes,
           contentType: 'image/jpeg',
         );
-        if (thumbnailUrl == null || thumbnailUrl.isEmpty) {
-          throw StateError('Cover image upload failed.');
-        }
       }
 
       if (mounted) setState(() => _uploadStage = 'Publishing reel…');

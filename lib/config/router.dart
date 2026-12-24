@@ -30,8 +30,6 @@ import 'package:sparrow/presentation/screens/moderation/appeals_screen.dart';
 import 'package:sparrow/presentation/screens/moderation/moderation_queue_screen.dart';
 import 'package:sparrow/presentation/screens/creator/creator_dashboard_screen.dart';
 import 'package:sparrow/presentation/screens/creator/creator_insights_screen.dart';
-import 'package:sparrow/presentation/screens/creator/creator_scheduled_screen.dart';
-import 'package:sparrow/presentation/screens/creator/account_switching_screen.dart';
 import 'package:sparrow/presentation/screens/profile/legal_policies_screen.dart';
 import 'package:sparrow/presentation/screens/profile/legal_policy_detail_screen.dart';
 import 'package:sparrow/presentation/screens/notifications/notifications_screen.dart';
@@ -43,8 +41,6 @@ import 'package:sparrow/presentation/screens/profile/follow_requests_screen.dart
 import 'package:sparrow/presentation/screens/profile/close_friends_screen.dart';
 import 'package:sparrow/presentation/screens/profile/favorite_accounts_screen.dart';
 import 'package:sparrow/presentation/screens/notifications/notification_preferences_screen.dart';
-import 'package:sparrow/presentation/screens/profile/deactivate_account_screen.dart';
-import 'package:sparrow/presentation/screens/profile/delete_account_screen.dart';
 import 'package:sparrow/presentation/components/sparrow_bottom_nav.dart';
 import 'package:sparrow/config/constants.dart';
 
@@ -233,16 +229,6 @@ final GoRouter appRouter = GoRouter(
                       const NotificationPreferencesScreen(),
                 ),
                 GoRoute(
-                  path: 'deactivate-account',
-                  name: 'deactivate-account',
-                  builder: (context, state) => const DeactivateAccountScreen(),
-                ),
-                GoRoute(
-                  path: 'delete-account',
-                  name: 'delete-account',
-                  builder: (context, state) => const DeleteAccountScreen(),
-                ),
-                GoRoute(
                   path: 'hidden-words',
                   name: 'hidden-words',
                   builder: (context, state) => const HiddenWordsScreen(),
@@ -283,16 +269,6 @@ final GoRouter appRouter = GoRouter(
                   path: 'creator/insights',
                   name: 'creator-insights',
                   builder: (context, state) => const CreatorInsightsScreen(),
-                ),
-                GoRoute(
-                  path: 'creator/scheduled',
-                  name: 'creator-scheduled',
-                  builder: (context, state) => const CreatorScheduledScreen(),
-                ),
-                GoRoute(
-                  path: 'creator/account-switching',
-                  name: 'creator-account-switching',
-                  builder: (context, state) => const AccountSwitchingScreen(),
                 ),
                 GoRoute(
                   path: 'report/:targetType/:targetId',

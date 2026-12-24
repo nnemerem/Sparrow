@@ -386,15 +386,13 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
           contentType: isVideo ? 'video/mp4' : 'image/jpeg',
         );
 
-        if (url != null) {
-          mediaList.add({
-            'url': url,
-            'type': isVideo ? 'video' : 'image',
-            'order': i,
-            if (_altTextControllers[file.path]?.text.trim().isNotEmpty == true)
-              'alt_text': _altTextControllers[file.path]!.text.trim(),
-          });
-        }
+        mediaList.add({
+          'url': url,
+          'type': isVideo ? 'video' : 'image',
+          'order': i,
+          if (_altTextControllers[file.path]?.text.trim().isNotEmpty == true)
+            'alt_text': _altTextControllers[file.path]!.text.trim(),
+        });
         if (mounted) setState(() => _uploadProgress = (i + 1) / _selectedFiles.length);
       }
 

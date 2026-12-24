@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
+import 'package:sparrow/core/utils/creator_analytics.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/utils/for_you_post_mapper.dart';
 import 'package:sparrow/services/media_service.dart';
@@ -304,6 +305,8 @@ class SupabaseService {
     String? bio,
     String? avatarUrl,
     String? website,
+    bool clearAvatar = false,
+    bool clearWebsite = false,
   }) async {
     final updates = <String, dynamic>{
       'updated_at': DateTime.now().toIso8601String(),
@@ -312,35 +315,51 @@ class SupabaseService {
     if (username != null) updates['username'] = username;
     if (displayName != null) updates['display_name'] = displayName;
     if (bio != null) updates['bio'] = bio;
-    if (avatarUrl != null) updates['avatar_url'] = avatarUrl;
-    if (website != null) updates['website'] = website;
+    if (avatarUrl != null) {
+      updates['avatar_url'] = avatarUrl;
+    } else if (clearAvatar) {
+      updates['avatar_url'] = null;
+    }
+    if (website != null) {
+      updates['website'] = website;
+    } else if (clearWebsite) {
+      updates['website'] = null;
+    }
 
-    await client
+    final response = await client
         .from(SparrowConstants.tableProfiles)
         .update(updates)
-        .eq('id', userId);
+        .eq('id', userId)
+        .select('id')
+        .maybeSingle();
+    if (response == null) {
+      throw StateError('The profile was not found or could not be updated.');
+    }
   }
 
-  // Upload file to storage
-  Future<String?> uploadFile({
+  /// Upload a new media object or throw; never silently skip a failed upload.
+  Future<String> uploadFile({
     required String bucket,
     required String path,
     required List<int> bytes,
     String? contentType,
   }) async {
-    try {
-      await client.storage.from(bucket).uploadBinary(
-        path,
-        Uint8List.fromList(bytes),
-        fileOptions: FileOptions(
-          contentType: contentType,
-          upsert: true,
-        ),
-      );
-      return MediaService.getPublicUrl(bucket: bucket, path: path);
-    } catch (e) {
-      return null;
+    if (bucket.trim().isEmpty || path.trim().isEmpty) {
+      throw ArgumentError('A bucket and object path are required.');
     }
+    if (bytes.isEmpty) throw ArgumentError('Cannot upload an empty file.');
+
+    await client.storage.from(bucket).uploadBinary(
+      path,
+      Uint8List.fromList(bytes),
+      fileOptions: FileOptions(
+        contentType: contentType,
+        upsert: false,
+      ),
+    );
+    final url = MediaService.getPublicUrl(bucket: bucket, path: path);
+    if (url.isEmpty) throw StateError('Storage returned an empty media URL.');
+    return url;
   }
 
   // Delete file from storage
@@ -2494,22 +2513,37 @@ class SupabaseService {
     });
   }
 
-  /// List reports (moderator view). Optionally filter by status.
+  /// Whether the signed-in user has an explicit moderator assignment.
+  Future<bool> isModerator() async {
+    final user = currentUser;
+    if (user == null || user.isAnonymous) return false;
+    final response = await client.rpc('is_sparrow_moderator');
+    if (response is! bool) {
+      throw StateError('Moderator verification returned an invalid response.');
+    }
+    return response;
+  }
+
+  /// List reports (moderator view). Optionally filter by status in PostgREST.
   Future<List<Map<String, dynamic>>> getReports({
     String? status,
     int limit = 50,
   }) async {
-    var query = client
-        .from(SparrowConstants.tableReports)
-        .select('*')
+    if (limit <= 0) throw ArgumentError.value(limit, 'limit');
+    if (!await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
+    var query = client.from(SparrowConstants.tableReports).select('''
+      *,
+      reporter:profiles!reports_reporter_id_fkey(
+        id, username, display_name, avatar_url
+      )
+    ''');
+    if (status != null) query = query.eq('status', status);
+
+    final response = await query
         .order('created_at', ascending: false)
         .limit(limit);
-
-    if (status != null) {
-      // Filter by status done client-side after fetch
-    }
-
-    final response = await query;
     return List<Map<String, dynamic>>.from(response);
   }
 
@@ -2525,23 +2559,37 @@ class SupabaseService {
     return List<Map<String, dynamic>>.from(response);
   }
 
-  /// Review a report (moderator action).
-  /// [actionTaken] is the enforcement action: 'none', 'warn', 'remove_content',
-  /// 'suspend_account', 'terminate_account'.
+  /// Record a moderator's review decision without claiming unsupported
+  /// enforcement. Content removal and account enforcement need separate,
+  /// authorized backend workflows and are not simulated here.
   Future<void> reviewReport({
     required String reportId,
-    required String status, // 'resolved' or 'dismissed'
-    required String actionTaken,
+    required String status,
     String? moderatorNotes,
   }) async {
-    final currentUserId = currentUser!.id;
-    await client.from(SparrowConstants.tableReports).update({
-      'status': status,
-      'reviewed_by': currentUserId,
-      'reviewed_at': DateTime.now().toIso8601String(),
-      'action_taken': actionTaken,
-      'moderator_notes': moderatorNotes,
-    }).eq('id', reportId);
+    if (status != 'resolved' && status != 'dismissed') {
+      throw ArgumentError.value(status, 'status');
+    }
+    final user = currentUser;
+    if (user == null || user.isAnonymous || !await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
+    final response = await client
+        .from(SparrowConstants.tableReports)
+        .update({
+          'status': status,
+          'reviewed_by': user.id,
+          'reviewed_at': DateTime.now().toUtc().toIso8601String(),
+          'action_taken': 'none',
+          'moderator_notes': moderatorNotes,
+        })
+        .eq('id', reportId)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle();
+    if (response == null) {
+      throw StateError('The report was not found or was already reviewed.');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2550,47 +2598,69 @@ class SupabaseService {
 
   /// File an appeal against content removal or account action.
   Future<void> createAppeal({
-    required String appealType, // 'content_removal', 'account_suspension', 'account_termination'
+    required String appealType,
     required String explanation,
     String? reportId,
   }) async {
-    final currentUserId = currentUser!.id;
-    await client.from(SparrowConstants.tableAppeals).insert({
-      'appellant_id': currentUserId,
-      'appeal_type': appealType,
-      'report_id': reportId,
-      'explanation': explanation,
-      'status': 'pending',
-      'created_at': DateTime.now().toIso8601String(),
-    });
+    const allowedTypes = {
+      'content_removal',
+      'account_suspension',
+      'account_termination',
+    };
+    if (!allowedTypes.contains(appealType)) {
+      throw ArgumentError.value(appealType, 'appealType');
+    }
+    final trimmedExplanation = explanation.trim();
+    if (trimmedExplanation.isEmpty || trimmedExplanation.length > 1000) {
+      throw ArgumentError('Appeal explanations must contain 1–1000 characters.');
+    }
+    final user = currentUser;
+    if (user == null || user.isAnonymous) {
+      throw StateError('Sign in to file an appeal.');
+    }
+    final response = await client
+        .from(SparrowConstants.tableAppeals)
+        .insert({
+          'appellant_id': user.id,
+          'appeal_type': appealType,
+          'report_id': reportId,
+          'explanation': trimmedExplanation,
+          'status': 'pending',
+        })
+        .select('id')
+        .maybeSingle();
+    if (response == null) {
+      throw StateError('The appeal could not be saved. Please try again.');
+    }
   }
 
-  /// List appeals (moderator view).
+  /// List appeals (moderator view), with filtering performed by PostgREST.
   Future<List<Map<String, dynamic>>> getAppeals({
     String? status,
     int limit = 50,
   }) async {
-    var query = client
-        .from(SparrowConstants.tableAppeals)
-        .select('*')
+    if (limit <= 0) throw ArgumentError.value(limit, 'limit');
+    if (!await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
+    var query = client.from(SparrowConstants.tableAppeals).select('*');
+    if (status != null) query = query.eq('status', status);
+    final response = await query
         .order('created_at', ascending: false)
         .limit(limit);
-
-    if (status != null) {
-      // Filter by status done client-side after fetch
-    }
-
-    final response = await query;
     return List<Map<String, dynamic>>.from(response);
   }
 
   /// Get appeals filed by the current user.
   Future<List<Map<String, dynamic>>> getMyAppeals() async {
-    final currentUserId = currentUser!.id;
+    final user = currentUser;
+    if (user == null || user.isAnonymous) {
+      throw StateError('Sign in to view your appeals.');
+    }
     final response = await client
         .from(SparrowConstants.tableAppeals)
         .select('*')
-        .eq('appellant_id', currentUserId)
+        .eq('appellant_id', user.id)
         .order('created_at', ascending: false);
 
     return List<Map<String, dynamic>>.from(response);
@@ -2599,41 +2669,45 @@ class SupabaseService {
   /// Review an appeal (moderator action).
   Future<void> reviewAppeal({
     required String appealId,
-    required String status, // 'granted' or 'denied'
+    required String status,
     String? moderatorNotes,
   }) async {
-    final currentUserId = currentUser!.id;
-    await client.from(SparrowConstants.tableAppeals).update({
-      'status': status,
-      'reviewed_by': currentUserId,
-      'reviewed_at': DateTime.now().toIso8601String(),
-      'moderator_notes': moderatorNotes,
-    }).eq('id', appealId);
+    if (status != 'granted' && status != 'denied') {
+      throw ArgumentError.value(status, 'status');
+    }
+    final user = currentUser;
+    if (user == null || user.isAnonymous || !await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
+    final response = await client
+        .from(SparrowConstants.tableAppeals)
+        .update({
+          'status': status,
+          'reviewed_by': user.id,
+          'reviewed_at': DateTime.now().toUtc().toIso8601String(),
+          'moderator_notes': moderatorNotes,
+        })
+        .eq('id', appealId)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle();
+    if (response == null) {
+      throw StateError('The appeal was not found or was already reviewed.');
+    }
   }
 
   // ---------------------------------------------------------------------------
   // Content Moderation — Content Flags
   // ---------------------------------------------------------------------------
 
-  /// Record a content flag (spam detection, duplicate, rapid posting, suspicious).
-  Future<void> flagContent({
-    required String targetType,
-    required String targetId,
-    required String flagType,
-  }) async {
-    await client.from(SparrowConstants.tableContentFlags).insert({
-      'target_type': targetType,
-      'target_id': targetId,
-      'flag_type': flagType,
-      'resolved': false,
-      'created_at': DateTime.now().toIso8601String(),
-    });
-  }
-
-  /// List unresolved content flags.
+  /// List unresolved content flags for an assigned moderator.
   Future<List<Map<String, dynamic>>> getUnresolvedFlags({
     int limit = 50,
   }) async {
+    if (limit <= 0) throw ArgumentError.value(limit, 'limit');
+    if (!await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
     final response = await client
         .from(SparrowConstants.tableContentFlags)
         .select('*')
@@ -2644,69 +2718,220 @@ class SupabaseService {
     return List<Map<String, dynamic>>.from(response);
   }
 
-  /// Mark a content flag as resolved.
+  /// Mark a content flag as resolved and verify that a row changed.
   Future<void> resolveFlag(String flagId) async {
-    await client.from(SparrowConstants.tableContentFlags).update({
-      'resolved': true,
-    }).eq('id', flagId);
+    if (!await isModerator()) {
+      throw StateError('Moderator access is required.');
+    }
+    final response = await client
+        .from(SparrowConstants.tableContentFlags)
+        .update({'resolved': true})
+        .eq('id', flagId)
+        .eq('resolved', false)
+        .select('id')
+        .maybeSingle();
+    if (response == null) {
+      throw StateError('The flag was not found or was already resolved.');
+    }
   }
 
   // ---------------------------------------------------------------------------
   // Creator Tools
   // ---------------------------------------------------------------------------
 
-  /// Get creator insights/analytics for the current user.
-  Future<List<Map<String, dynamic>>> getCreatorInsights({
-    String period = '7days',
-    int limit = 50,
+  /// Fetch creator-owned content and real interactions for analytics.
+  ///
+  /// Interaction queries are limited to [since] to bound their size. Content
+  /// and current follows are still fetched in full so older content with new
+  /// activity and the current follower total remain accurate.
+  Future<CreatorAnalyticsData> getCreatorAnalytics({
+    required DateTime since,
   }) async {
-    final currentUserId = currentUser!.id;
-    final response = await client
-        .from(SparrowConstants.tableCreatorInsights)
-        .select('*')
-        .eq('user_id', currentUserId)
-        .eq('period', period)
-        .order('created_at', ascending: false)
-        .limit(limit);
-    return List<Map<String, dynamic>>.from(response);
+    final user = currentUser;
+    if (user == null || user.isAnonymous) {
+      throw StateError('Sign in to view creator analytics.');
+    }
+    final utcSince = since.toUtc();
+
+    final initial = await Future.wait<List<Map<String, dynamic>>>([
+      _fetchCreatorRows(
+        table: SparrowConstants.tableChirps,
+        select: 'id, user_id, caption, created_at',
+        ownerColumn: 'user_id',
+        ownerId: user.id,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableReels,
+        select: 'id, user_id, caption, created_at',
+        ownerColumn: 'user_id',
+        ownerId: user.id,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableStories,
+        select: 'id, user_id, caption, created_at',
+        ownerColumn: 'user_id',
+        ownerId: user.id,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableFollows,
+        select: 'follower_id, following_id, created_at',
+        ownerColumn: 'following_id',
+        ownerId: user.id,
+      ),
+    ]);
+
+    final posts = initial[0];
+    final reels = initial[1];
+    final stories = initial[2];
+    final follows = initial[3];
+    final postIds = _creatorContentIds(posts);
+    final reelIds = _creatorContentIds(reels);
+    final storyIds = _creatorContentIds(stories);
+
+    final interactions = await Future.wait<List<Map<String, dynamic>>>([
+      _fetchCreatorRows(
+        table: 'post_likes',
+        select: 'post_id, user_id, created_at',
+        contentColumn: 'post_id',
+        contentIds: postIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableChirpComments,
+        select: 'id, post_id, user_id, created_at',
+        contentColumn: 'post_id',
+        contentIds: postIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableChirpRechirps,
+        select: 'post_id, user_id, created_at',
+        contentColumn: 'post_id',
+        contentIds: postIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: 'reel_likes',
+        select: 'reel_id, user_id, created_at',
+        contentColumn: 'reel_id',
+        contentIds: reelIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableReelComments,
+        select: 'id, reel_id, user_id, created_at',
+        contentColumn: 'reel_id',
+        contentIds: reelIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableReelRechirps,
+        select: 'reel_id, user_id, created_at',
+        contentColumn: 'reel_id',
+        contentIds: reelIds,
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableStoryViews,
+        select: 'story_id, user_id, viewed_at',
+        contentColumn: 'story_id',
+        contentIds: storyIds,
+        orderColumn: 'viewed_at',
+        since: utcSince,
+      ),
+      _fetchCreatorRows(
+        table: SparrowConstants.tableStoryReactions,
+        select: 'story_id, user_id, emoji, created_at',
+        contentColumn: 'story_id',
+        contentIds: storyIds,
+        since: utcSince,
+      ),
+    ]);
+
+    return CreatorAnalyticsData.fromRows(
+      posts: posts,
+      reels: reels,
+      stories: stories,
+      postLikes: interactions[0],
+      postComments: interactions[1],
+      postRechirps: interactions[2],
+      reelLikes: interactions[3],
+      reelComments: interactions[4],
+      reelRechirps: interactions[5],
+      storyViews: interactions[6],
+      storyReactions: interactions[7],
+      follows: follows,
+    );
   }
 
-  /// Get scheduled posts for the current user.
-  Future<List<Map<String, dynamic>>> getScheduledPosts({
-    int limit = 50,
-  }) async {
-    final currentUserId = currentUser!.id;
-    final response = await client
-        .from(SparrowConstants.tableScheduledPosts)
-        .select('*')
-        .eq('user_id', currentUserId)
-        .order('scheduled_at', ascending: true)
-        .limit(limit);
-    return List<Map<String, dynamic>>.from(response);
+  List<String> _creatorContentIds(List<Map<String, dynamic>> rows) {
+    return rows
+        .map((row) => row['id'] as String?)
+        .whereType<String>()
+        .toList(growable: false);
   }
 
-  /// Create a scheduled post.
-  Future<void> createScheduledPost({
-    required String title,
-    required String content,
-    required String type, // 'chirp' or 'reel'
-    required DateTime scheduledAt,
-    List<String>? mediaUrls,
+  /// Fetch every available page, chunking `IN` filters to keep URLs bounded.
+  /// Supabase rejects offsets beyond its 10,000-row window; fail explicitly
+  /// instead of presenting a truncated analytics total as complete.
+  Future<List<Map<String, dynamic>>> _fetchCreatorRows({
+    required String table,
+    required String select,
+    String? ownerColumn,
+    String? ownerId,
+    String? contentColumn,
+    List<String>? contentIds,
+    String orderColumn = 'created_at',
+    DateTime? since,
   }) async {
-    final currentUserId = currentUser!.id;
-    await client.from(SparrowConstants.tableScheduledPosts).insert({
-      'user_id': currentUserId,
-      'title': title,
-      'content': content,
-      'type': type,
-      'scheduled_at': scheduledAt.toIso8601String(),
-      'status': 'scheduled',
-      'media_urls': mediaUrls ?? [],
-    });
-  }
+    if (ownerColumn != null && ownerId == null) {
+      throw ArgumentError('ownerId is required with ownerColumn.');
+    }
+    if (contentIds != null && contentColumn == null) {
+      throw ArgumentError('contentColumn is required with contentIds.');
+    }
 
-  /// Delete a scheduled post.
-  Future<void> deleteScheduledPost(String postId) async {
-    await client.from(SparrowConstants.tableScheduledPosts).delete().eq('id', postId);
+    const pageSize = 500;
+    const idChunkSize = 40;
+    final chunks = <List<String>>[];
+    if (contentIds == null) {
+      chunks.add(const []);
+    } else {
+      for (var start = 0; start < contentIds.length; start += idChunkSize) {
+        final end = start + idChunkSize < contentIds.length
+            ? start + idChunkSize
+            : contentIds.length;
+        chunks.add(contentIds.sublist(start, end));
+      }
+    }
+
+    final rows = <Map<String, dynamic>>[];
+    for (final chunk in chunks) {
+      var offset = 0;
+      while (true) {
+        dynamic query = client.from(table).select(select);
+        if (ownerColumn != null) query = query.eq(ownerColumn, ownerId);
+        if (contentIds != null) {
+          query = query.inFilter(contentColumn!, chunk);
+        }
+        if (since != null) {
+          query = query.gte(orderColumn, since.toIso8601String());
+        }
+        query = query.order(orderColumn, ascending: true);
+        final response = await query.range(offset, offset + pageSize - 1);
+        final page = List<Map<String, dynamic>>.from(response as List);
+        rows.addAll(page);
+        if (page.length < pageSize) break;
+
+        offset += pageSize;
+        if (offset >= 10000) {
+          throw StateError(
+            'Analytics for $table exceeded Supabase\'s 10,000-row paging '
+            'window. Narrow the period before loading a complete total.',
+          );
+        }
+      }
+    }
+    return rows;
   }
 }
