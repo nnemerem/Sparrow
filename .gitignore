@@ -61,3 +61,6 @@ supabase/.deno/
 
 # Local Supabase config (contains credentials - never commit!)
 lib/config/supabase_config.dart
+
+# Node.js dependencies (installed from lockfiles, never committed)
+node_modules/
