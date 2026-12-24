@@ -343,7 +343,7 @@ class _StoryViewerState extends State<StoryViewer>
           }
           if (mounted) setState(() => _pollVoteCounts[key] = counts);
         } catch (_) {
-          // Story can still be viewed if the poll migration is not deployed.
+          // Story can still be viewed if poll data is unavailable.
         }
       }
 

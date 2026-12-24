@@ -7,6 +7,9 @@ npm ci
 npm test
 ```
 
-`owner_story_analytics_test.mjs` uses PGlite (PostgreSQL compiled to WebAssembly) with RLS enabled and non-superuser roles. It executes the previous Stories policy, story-view/reaction policies, and `20261218000004_owner_story_analytics.sql` from the real migration files. Small fixtures replace unrelated profile/audience helpers so the test stays focused.
+The tests use PGlite (PostgreSQL compiled to WebAssembly) with non-superuser roles and the real migration files:
 
-The test proves the owner-history branch and non-owner/anonymous boundaries in that PostgreSQL fixture. It does **not** prove the complete migration history, hosted Supabase grants/RLS, PostgREST behavior, Storage policies, or device behavior. Those still require the reviewed hosted dry run and authenticated integration checks.
+- `owner_story_analytics_test.mjs` executes the previous Stories policy, story-view/reaction policies, and `20261218000004_owner_story_analytics.sql`. It checks owner history and non-owner/anonymous RLS boundaries.
+- `conversation_write_api_test.mjs` executes `20261218000005_conversation_write_api.sql`. It checks direct-conversation reuse, atomic group creation/rollback, invalid and anonymous calls, function volatility/search paths, and execute privileges.
+
+Small fixtures replace unrelated schema/helpers so each test stays focused. They do **not** prove the complete migration history, hosted Supabase grants/RLS, PostgREST behavior, Storage policies, concurrency on a hosted instance, or device behavior. Those still require the reviewed hosted dry run and authenticated integration checks.

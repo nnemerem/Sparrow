@@ -25,6 +25,9 @@ class MediaService {
       }
     } on AssertionError {
       // Debug builds assert in Supabase.instance before the check above.
+      throw StateError(
+        'Supabase must be initialized before constructing a Storage URL.',
+      );
     }
     throw StateError(
       'Supabase must be initialized before constructing a Storage URL.',

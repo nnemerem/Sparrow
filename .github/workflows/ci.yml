@@ -64,7 +64,7 @@ jobs:
           cache: npm
           cache-dependency-path: supabase/tests/package-lock.json
 
-      - name: Test owner Story history and RLS boundaries
+      - name: Test Supabase RLS and conversation write APIs
         run: |
           set -euo pipefail
           npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund

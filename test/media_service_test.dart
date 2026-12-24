@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/services/media_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+class _MemoryPkceStorage extends GotrueAsyncStorage {
+  final _values = <String, String>{};
+
+  @override
+  Future<String?> getItem({required String key}) => Future.value(_values[key]);
+
+  @override
+  Future<void> setItem({required String key, required String value}) {
+    _values[key] = value;
+    return Future.value();
+  }
+
+  @override
+  Future<void> removeItem({required String key}) {
+    _values.remove(key);
+    return Future.value();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -12,10 +31,13 @@ void main() {
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         localStorage: const EmptyLocalStorage(),
+        pkceAsyncStorage: _MemoryPkceStorage(),
         detectSessionInUri: false,
       ),
     );
   });
+
+  tearDownAll(() => Supabase.instance.dispose());
 
   group('MediaService.getPublicUrl', () {
     test('constructs a Supabase Storage URL for a relative object path', () {

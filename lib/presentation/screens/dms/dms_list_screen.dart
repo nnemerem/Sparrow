@@ -397,7 +397,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
       builder: (context) => _CreateGroupSheet(
         onCreateGroup: (conversationId) async {
           Navigator.of(context).pop();
-          if (conversationId != null && mounted) {
+          if (mounted) {
             context.go('${SparrowConstants.routeDms}/chat/$conversationId');
           }
         },
@@ -694,7 +694,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
 
 /// Sheet for creating a new group conversation.
 class _CreateGroupSheet extends StatefulWidget {
-  final Future<void> Function(String? conversationId) onCreateGroup;
+  final Future<void> Function(String conversationId) onCreateGroup;
 
   const _CreateGroupSheet({required this.onCreateGroup});
 
@@ -819,6 +819,7 @@ class _CreateGroupSheetState extends State<_CreateGroupSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: TextField(
                 controller: _nameController,
+                maxLength: 80,
                 style: const TextStyle(color: SparrowColors.textPrimary),
                 decoration: const InputDecoration(
                   hintText: 'Group name',

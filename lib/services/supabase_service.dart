@@ -2210,61 +2210,27 @@ class SupabaseService {
     return List<Map<String, dynamic>>.from(response);
   }
 
-  /// Find an existing direct conversation between two users, or create one.
+  /// Find an existing direct conversation between two users, or create one
+  /// atomically. The RPC derives the caller from the verified Auth JWT.
   Future<String> _getOrCreateDirectConversation(
     String userA,
     String userB,
   ) async {
-    // Look for an existing conversation with exactly these two participants
-    final conversations = await client
-        .from(SparrowConstants.tableConversations)
-        .select('''
-          id,
-          participants:conversation_participants (
-            user_id
-          )
-        ''');
-
-    final all = List<Map<String, dynamic>>.from(conversations);
-    for (final conv in all) {
-      final participants = (conv['participants'] as List? ?? [])
-          .map((p) => p['user_id'] as String?)
-          .whereType<String>()
-          .toSet();
-      if (participants.contains(userA) && participants.contains(userB) &&
-          participants.length == 2) {
-        return conv['id'] as String;
-      }
+    final user = currentUser;
+    if (user == null ||
+        user.isAnonymous ||
+        user.id != userA ||
+        userA == userB) {
+      throw StateError('A valid sender and different recipient are required.');
     }
-
-    // Create a new conversation
-    final created = await client
-        .from(SparrowConstants.tableConversations)
-        .insert({
-          'created_by': currentUser!.id,
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
-        })
-        .select('id')
-        .single();
-
-    final convId = created['id'] as String;
-
-    // Add both participants
-    await client.from(SparrowConstants.tableConversationParticipants).insert([
-      {
-        'conversation_id': convId,
-        'user_id': userA,
-        'joined_at': DateTime.now().toIso8601String(),
-      },
-      {
-        'conversation_id': convId,
-        'user_id': userB,
-        'joined_at': DateTime.now().toIso8601String(),
-      },
-    ]);
-
-    return convId;
+    final response = await client.rpc(
+      'get_or_create_sparrow_direct_conversation',
+      params: {'p_target_id': userB},
+    );
+    if (response is! String || response.isEmpty) {
+      throw StateError('The conversation RPC returned an invalid ID.');
+    }
+    return response;
   }
 
   // ---------------------------------------------------------------------------
@@ -2407,43 +2373,38 @@ class SupabaseService {
   // Conversations — group chats
   // ---------------------------------------------------------------------------
 
-  /// Create a group conversation with multiple participants.
+  /// Create a group and all of its participants in one atomic RPC.
   /// [name] is the group name, [avatarUrl] is an optional group avatar.
-  Future<String?> createGroupConversation({
+  Future<String> createGroupConversation({
     required List<String> participantIds,
     required String name,
     String? avatarUrl,
   }) async {
-    final currentUserId = currentUser!.id;
-    if (!participantIds.contains(currentUserId)) {
-      participantIds = [...participantIds, currentUserId];
+    final user = currentUser;
+    if (user == null || user.isAnonymous) {
+      throw StateError('Sign in to create a group conversation.');
+    }
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty || trimmedName.length > 80) {
+      throw ArgumentError('Group names must contain 1–80 characters.');
+    }
+    final distinctParticipants = participantIds.toSet().toList();
+    if (distinctParticipants.any((id) => id.trim().isEmpty)) {
+      throw ArgumentError('Participant IDs cannot be empty.');
     }
 
-    try {
-      final created = await client.from(SparrowConstants.tableConversations).insert({
-        'is_group': true,
-        'created_by': currentUserId,
-        'group_name': name,
-        'group_avatar_url': avatarUrl,
-        'group_owner_id': currentUserId,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
-      }).select('id').single();
-
-      final conversationId = created['id'] as String;
-
-      await client.from(SparrowConstants.tableConversationParticipants).insert(
-        participantIds.map((uid) => {
-          'conversation_id': conversationId,
-          'user_id': uid,
-          'joined_at': DateTime.now().toIso8601String(),
-        }).toList(),
-      );
-
-      return conversationId;
-    } catch (e) {
-      return null;
+    final response = await client.rpc(
+      'create_sparrow_group_conversation',
+      params: {
+        'p_name': trimmedName,
+        'p_avatar_url': avatarUrl,
+        'p_participant_ids': distinctParticipants,
+      },
+    );
+    if (response is! String || response.isEmpty) {
+      throw StateError('The group conversation RPC returned an invalid ID.');
     }
+    return response;
   }
 
   /// Update group conversation metadata (name, avatar).
@@ -2472,7 +2433,7 @@ class SupabaseService {
       participantIds.map((uid) => {
         'conversation_id': conversationId,
         'user_id': uid,
-        'joined_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toIso8601String(),
       }).toList(),
     );
   }
