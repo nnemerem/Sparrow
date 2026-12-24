@@ -50,7 +50,7 @@ docs/                     Product parity, setup, operations and release notes
 
 ## Local development
 
-Prerequisites: Flutter **3.44.0 or newer** with Dart **3.12.0 or newer** (CI pins Flutter **3.50.3**), and access to a configured Supabase project. Older SDKs are not compatible with the committed dependency graph.
+Prerequisites: Flutter **3.44.0 or newer** with Dart **3.14.0 or newer** (CI pins Flutter **3.50.3**), and access to a configured Supabase project. Both minimums must be satisfied; older SDKs are not compatible with the resolved dependency graph.
 
 ```bash
 flutter pub get

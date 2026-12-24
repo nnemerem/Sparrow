@@ -2871,9 +2871,10 @@ class SupabaseService {
         .toList(growable: false);
   }
 
-  /// Fetch every available page, chunking `IN` filters to keep URLs bounded.
-  /// Supabase rejects offsets beyond its 10,000-row window; fail explicitly
-  /// instead of presenting a truncated analytics total as complete.
+  /// Fetch available pages, chunking `IN` filters to keep URLs bounded.
+  /// Stop at Supabase's 10,000-row window instead of presenting a potentially
+  /// truncated analytics total as complete. Server-side aggregates are needed
+  /// for creators whose owned data exceeds that direct Data API window.
   Future<List<Map<String, dynamic>>> _fetchCreatorRows({
     required String table,
     required String select,
@@ -2926,8 +2927,9 @@ class SupabaseService {
         offset += pageSize;
         if (offset >= 10000) {
           throw StateError(
-            'Analytics for $table exceeded Supabase\'s 10,000-row paging '
-            'window. Narrow the period before loading a complete total.',
+            'Analytics for $table reached Supabase\'s 10,000-row direct '
+            'paging window. A complete total cannot be verified with this '
+            'query; use a server-side aggregate for this data set.',
           );
         }
       }

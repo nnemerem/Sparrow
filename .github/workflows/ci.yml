@@ -42,15 +42,10 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Install dependencies and verify the committed lockfile
+      - name: Install dependencies
         run: |
           set -euo pipefail
           flutter pub get 2>&1 | tee diag.txt
-          if ! git diff --quiet -- pubspec.lock; then
-            git diff -- pubspec.lock | tee -a diag.txt
-            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph."
-            exit 1
-          fi
 
       - name: Analyze
         run: |
@@ -61,6 +56,15 @@ jobs:
         run: |
           set -o pipefail
           flutter test --no-pub 2>&1 | tee -a diag.txt
+
+      - name: Verify the committed lockfile after diagnostic analysis and tests
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee -a diag.txt
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph emitted by the diagnostic check run."
+            exit 1
+          fi
 
       - name: Upload complete failure diagnostics
         if: ${{ failure() }}
@@ -80,3 +84,7 @@ jobs:
           tail -c 60000 diag.txt > diag.final || true
           jq -n --rawfile t diag.final --arg sha "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{name:"CI diagnostics",head_sha:$sha,details_url:$url,status:"completed",conclusion:"failure",output:{title:"CI diagnostics",summary:"Actual dependency, analysis, or test failure; download sparrow-ci-diagnostics for the complete log.",text:$t}}' > diag.json
           gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input diag.json > /dev/null || echo "Diagnostics upload failed; inspect the Actions logs."
+          if ! git diff --quiet -- pubspec.lock; then
+            jq -n --rawfile t pubspec.lock --arg sha "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{name:"Resolved pubspec.lock diagnostic",head_sha:$sha,details_url:$url,status:"completed",conclusion:"neutral",output:{title:"Resolved dependency lockfile",summary:"Complete Flutter pub get resolution; copy the text between the markers into pubspec.lock, then rerun CI.",text:"-----BEGIN PUBSPEC.LOCK-----\n"+$t+"-----END PUBSPEC.LOCK-----"}}' > lockfile.json
+            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input lockfile.json > /dev/null || echo "Resolved lockfile diagnostic upload failed."
+          fi
