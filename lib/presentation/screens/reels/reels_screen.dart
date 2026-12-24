@@ -116,6 +116,7 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
             is_liked:reel_likes (user_id)
           ''')
           .order('created_at', ascending: false)
+          .order('id', ascending: false)
           .range(request.offset, request.rangeEnd);
 
       if (!mounted || requestGeneration != _requestGeneration) return;

@@ -59,6 +59,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           .select()
           .eq('user_id', userId)
           .order('created_at', ascending: false)
+          .order('id', ascending: false)
           .range(offset, offset + _pageSize - 1);
 
       if (mounted) {

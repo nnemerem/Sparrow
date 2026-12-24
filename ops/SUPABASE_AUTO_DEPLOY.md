@@ -9,10 +9,9 @@ BookNest endpoints, keys, project references, signing files, or branch names
 that remain in historical parts of this template repository.
 
 The workflow pins Supabase CLI **3.7.0**, Flutter **3.50.3**, and Java **17**.
-The checked-in `pubspec.lock` is stale relative to `pubspec.yaml`, so the build
-runs `flutter pub get` and resolves compatible dependencies on the runner. For
-reproducible future releases, regenerate and review that lockfile with the same
-Flutter SDK and commit the result.
+The build runs `flutter pub get` and rejects any change to the committed
+`pubspec.lock`, so dependency resolution must be reviewed and committed with the
+same Flutter SDK before the build can pass.
 
 ## Actions secrets
 

@@ -2855,6 +2855,18 @@ class SupabaseService {
 
     const pageSize = 500;
     const idChunkSize = 40;
+    // Every caller selects these columns. Interaction/follow relations use
+    // their composite unique keys because they do not have an id column.
+    const compositeKeys = <String, List<String>>{
+      'follows': ['follower_id', 'following_id'],
+      'post_likes': ['post_id', 'user_id'],
+      'post_reposts': ['post_id', 'user_id'],
+      'reel_likes': ['reel_id', 'user_id'],
+      'reel_reposts': ['reel_id', 'user_id'],
+      'story_views': ['story_id', 'user_id'],
+      'story_reactions': ['story_id', 'user_id'],
+    };
+    final tieBreakers = compositeKeys[table] ?? const ['id'];
     final chunks = <List<String>>[];
     if (contentIds == null) {
       chunks.add(const []);
@@ -2880,6 +2892,9 @@ class SupabaseService {
           query = query.gte(orderColumn, since.toIso8601String());
         }
         query = query.order(orderColumn, ascending: true);
+        for (final column in tieBreakers) {
+          query = query.order(column, ascending: true);
+        }
         final response = await query.range(offset, offset + pageSize - 1);
         final page = List<Map<String, dynamic>>.from(response as List);
         rows.addAll(page);

@@ -101,6 +101,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                 ''')
                 .inFilter('user_id', followedIds.toList())
                 .order('created_at', ascending: false)
+                .order('id', ascending: false)
                 .range(request.offset, request.rangeEnd);
             fetchedPosts = List<Map<String, dynamic>>.from(response);
           }
