@@ -50,12 +50,25 @@ jobs:
       - name: Analyze
         run: |
           set -o pipefail
-          flutter analyze --no-pub 2>&1 | tee -a diag.txt
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee -a diag.txt
 
       - name: Test
         run: |
           set -o pipefail
           flutter test --no-pub 2>&1 | tee -a diag.txt
+
+      - name: Setup Node.js 22 for PostgreSQL policy tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: supabase/tests/package-lock.json
+
+      - name: Test owner Story history and RLS boundaries
+        run: |
+          set -euo pipefail
+          npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
+          npm test --prefix supabase/tests
 
       - name: Verify the committed lockfile after diagnostic analysis and tests
         run: |

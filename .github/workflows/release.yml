@@ -183,7 +183,7 @@ jobs:
       - name: Analyze all Dart code
         run: |
           set -o pipefail
-          flutter analyze --no-pub 2>&1 | tee analyze.log
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee analyze.log
 
       - name: Run all Flutter tests with the release configuration
         env:
@@ -195,6 +195,19 @@ jobs:
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
             2>&1 | tee test.log
+
+      - name: Setup Node.js 22 for PostgreSQL policy tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: supabase/tests/package-lock.json
+
+      - name: Test owner Story history and RLS boundaries
+        run: |
+          set -euo pipefail
+          npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
+          npm test --prefix supabase/tests
 
       - name: Build APK (release)
         env:

@@ -1946,10 +1946,10 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
       final username = match.group(1)!;
       spans.add(TextSpan(
         text: match.group(0),
-        style: bodyStyle?.copyWith(
+        style: bodyStyle.copyWith(
           color: SparrowColors.primary,
           fontWeight: FontWeight.w600,
-        ) ?? const TextStyle(color: SparrowColors.primary, fontWeight: FontWeight.w600),
+        ),
         recognizer: TapGestureRecognizer()
           ..onTap = () => context.push('/user/$username'),
       ));

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
@@ -417,14 +416,12 @@ class _SettingsTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final bool destructive;
 
   const _SettingsTile({
     required this.iconAsset,
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.destructive = false,
   });
 
   @override
@@ -434,7 +431,7 @@ class _SettingsTile extends StatelessWidget {
       child: Semantics(
         container: true,
         label: '$title. $subtitle',
-        hint: destructive ? 'Double tap to $title. This action cannot be undone.' : 'Double tap to $title.',
+        hint: 'Double tap to $title.',
         button: true,
         child: InkWell(
           onTap: onTap,
@@ -453,7 +450,7 @@ class _SettingsTile extends StatelessWidget {
                   width: 24,
                   height: 24,
                   colorFilter: ColorFilter.mode(
-                    destructive ? SparrowColors.error : SparrowColors.textSecondary,
+                    SparrowColors.textSecondary,
                     BlendMode.srcIn,
                   ),
                 ),
@@ -466,7 +463,6 @@ class _SettingsTile extends StatelessWidget {
                         title,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w500,
-                          color: destructive ? SparrowColors.error : null,
                         ),
                       ),
                       const SizedBox(height: 2),

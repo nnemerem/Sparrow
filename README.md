@@ -73,6 +73,8 @@ For a manual Supabase dry run/apply followed by a downloadable Android test APK,
 ```bash
 flutter analyze
 flutter test
+npm ci --prefix supabase/tests
+npm test --prefix supabase/tests
 python3 tools/dart_static_audit.py
 ```
 

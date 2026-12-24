@@ -11,7 +11,7 @@ void main() {
       publishableKey: 'sb_publishable_test',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
-        persistSession: false,
+        localStorage: const EmptyLocalStorage(),
         detectSessionInUri: false,
       ),
     );

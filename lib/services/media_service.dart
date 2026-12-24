@@ -18,11 +18,16 @@ class MediaService {
     if (path.startsWith('http://') || path.startsWith('https://')) {
       return path;
     }
-    if (!Supabase.isInitialized) {
-      throw StateError(
-        'Supabase must be initialized before constructing a Storage URL.',
-      );
+    try {
+      final supabase = Supabase.instance;
+      if (supabase.isInitialized) {
+        return supabase.client.storage.from(bucket).getPublicUrl(path);
+      }
+    } on AssertionError {
+      // Debug builds assert in Supabase.instance before the check above.
     }
-    return Supabase.instance.client.storage.from(bucket).getPublicUrl(path);
+    throw StateError(
+      'Supabase must be initialized before constructing a Storage URL.',
+    );
   }
 }

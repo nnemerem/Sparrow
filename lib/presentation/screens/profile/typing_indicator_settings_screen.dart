@@ -25,11 +25,6 @@ class _TypingIndicatorSettingsScreenState
   late final AnimationController _previewController;
 
   static const _colors = ['#FF6B35', '#3A86FF', '#8338EC', '#FF006E', '#22C55E', '#F4B400'];
-  static const _emojiOptions = [
-    '✨', '💬', '👀', '🫶', '💖', '😂', '🥹', '🔥', '🌈', '💭', '🦋', '🌸',
-    '🎧', '☕', '🤔', '😎', '🥰', '🙈', '💌', '🎉', '🫡', '👋', '🤍', '💫',
-  ];
-
   static const _ideas = [
     'is typing...',
     'is crafting a reply...',

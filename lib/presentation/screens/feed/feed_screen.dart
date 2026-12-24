@@ -135,7 +135,7 @@ class _FeedScreenState extends State<FeedScreen>
               !canPersonalize || followedIds.contains(story['user_id']))
           .toList();
 
-      if (canPersonalize && currentUserId != null) {
+      if (canPersonalize) {
         await _loadStoryViews(currentUserId);
       }
 
