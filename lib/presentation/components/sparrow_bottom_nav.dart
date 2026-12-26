@@ -22,7 +22,7 @@ class SparrowBottomNav extends StatefulWidget {
 
   static void showCreateOptions(BuildContext context) {
     if (GuestMode.isGuestMode) {
-      GuestMode.showAuthRequired(context, 'create chirps, reels, or stories');
+      GuestMode.showAuthRequired(context, 'create posts or upload audio');
       return;
     }
 
@@ -42,6 +42,10 @@ class SparrowBottomNav extends StatefulWidget {
         onCreateStory: () {
           context.pop();
           context.go(SparrowConstants.routeCreateStory);
+        },
+        onCreateAudio: () {
+          context.pop();
+          context.go(SparrowConstants.routeAudioStudio);
         },
       ),
     );
@@ -143,7 +147,7 @@ class _SparrowBottomNavState extends State<SparrowBottomNav> {
                         borderRadius: BorderRadius.circular(12),
                         child: Semantics(
                           button: true,
-                          label: 'Create a Chirp, Reel, or story',
+                          label: 'Create a Chirp, Reel, story, or audio upload',
                           child: Center(
                             child: SvgPicture.asset(
                               'assets/icons/create.svg',
@@ -269,11 +273,13 @@ class _CreateOptionsSheet extends StatelessWidget {
   final VoidCallback onCreateChirp;
   final VoidCallback onCreateReel;
   final VoidCallback onCreateStory;
+  final VoidCallback onCreateAudio;
 
   const _CreateOptionsSheet({
     required this.onCreateChirp,
     required this.onCreateReel,
     required this.onCreateStory,
+    required this.onCreateAudio,
   });
 
   @override
@@ -329,6 +335,14 @@ class _CreateOptionsSheet extends StatelessWidget {
                 title: 'Story',
                 subtitle: 'Share moments that disappear',
                 onTap: onCreateStory,
+              ),
+              const Divider(height: 1),
+              _CreateOption(
+                iconAsset: 'assets/icons/music.svg',
+                iconBgColor: SparrowColors.primary,
+                title: 'Audio Studio',
+                subtitle: 'Upload, reuse, edit, and export sounds',
+                onTap: onCreateAudio,
               ),
             ],
           ),

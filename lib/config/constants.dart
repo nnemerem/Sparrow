@@ -16,6 +16,10 @@ class SparrowConstants {
     defaultValue: 'your-anon-key-here',
   );
 
+  // HTTPS origin of the always-on private Node/FFmpeg service. No R2 or
+  // service-role credential is ever embedded in the Flutter application.
+  static const String audioApiUrl = String.fromEnvironment('AUDIO_API_URL');
+
   // Route names
   static const String routeSplash = '/splash';
   static const String routeLogin = '/login';
@@ -30,6 +34,8 @@ class SparrowConstants {
   static const String routeCreateChirp = '/create/chirp';
   static const String routeCreateReel = '/create/reel';
   static const String routeCreateStory = '/create/story';
+  static const String routeAudioStudio = '/audio/studio';
+  static const String routeAudioSettings = '/audio/settings';
   static const String routeChirpDetail = '/chirp/:id';
   static const String routeReelDetail = '/reel/:id';
   static const String routeUserProfile = '/user/:username';
@@ -110,6 +116,9 @@ class SparrowConstants {
   static const String tableReports = 'reports';
   static const String tableAppeals = 'appeals';
   static const String tableContentFlags = 'content_flags';
+  static const String tableAudioAssets = 'audio_assets';
+  static const String tableAudioReports = 'audio_reports';
+  static const String tableAudioRenderJobs = 'audio_render_jobs';
 
   // Chirp types
   static const String chirpTypeImage = 'image';

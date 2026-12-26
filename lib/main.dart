@@ -3,6 +3,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/router.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
+import 'package:sparrow/core/services/audio_project_store.dart';
 import 'package:sparrow/core/services/connectivity_service.dart';
 import 'package:sparrow/core/services/offline_database.dart';
 import 'package:sparrow/core/services/offline_queue.dart';
@@ -42,6 +43,7 @@ void main() async {
 Future<void> _initOfflineServices() async {
   await ConnectivityService().init();
   await OfflineDatabase().init();
+  await AudioProjectStore().init();
   await OfflineQueue().init();
 
   // When coming back online, replay any queued offline actions.

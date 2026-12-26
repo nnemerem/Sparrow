@@ -52,6 +52,7 @@ app.*.map.json
 # ── BookNest secrets — real credentials NEVER enter Git ──────────────────
 .env
 .env.*
+!backend/audio-service/.env.example
 backend/secrets.local.env
 
 # Supabase CLI local artifacts

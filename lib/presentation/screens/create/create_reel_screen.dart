@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,11 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/models/audio/audio_asset.dart';
+import 'package:sparrow/features/audio/audio_catalog_store.dart';
+import 'package:sparrow/features/audio/widgets/community_sound_picker.dart';
+import 'package:sparrow/features/editor/audio_player_widget.dart';
+import 'package:sparrow/services/audio_api_service.dart';
 
 class CreateReelScreen extends StatefulWidget {
   const CreateReelScreen({super.key});
@@ -25,7 +31,12 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   final _musicController = TextEditingController();
   final _musicArtistController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
+  late final AudioApiService _audioApi;
+  late final AudioCatalogStore _audioCatalog;
+  late final AudioPlayerController _audioPlayer;
 
+  AudioLibraryEntry? _selectedSound;
+  String? _publishedReelId;
   File? _selectedVideo;
   File? _selectedCover;
   VideoPlayerController? _controller;
@@ -40,7 +51,17 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   bool _isEditing = false;
 
   @override
+  void initState() {
+    super.initState();
+    _audioApi = AudioApiService();
+    _audioCatalog = AudioCatalogStore(_audioApi);
+    _audioPlayer = AudioPlayerController(api: _audioApi);
+  }
+
+  @override
   void dispose() {
+    _audioPlayer.dispose();
+    _audioCatalog.dispose();
     _captionController.dispose();
     _descriptionController.dispose();
     _musicController.dispose();
@@ -145,6 +166,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   }
 
   void _removeVideo() {
+    if (_isPosting || _publishedReelId != null) return;
     setState(() {
       _selectedVideo = null;
       _selectedCover = null;
@@ -155,7 +177,98 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     });
   }
 
+  Future<void> _chooseSound() async {
+    if (_isPosting) return;
+    final selected = await showCommunitySoundPicker(
+      context: context,
+      store: _audioCatalog,
+      playerController: _audioPlayer,
+      selected: _selectedSound,
+      onUpload: () => unawaited(_openAudioStudio()),
+    );
+    if (selected != null) _applySelectedSound(selected);
+  }
+
+  void _applySelectedSound(AudioLibraryEntry selected) {
+    if (!mounted) return;
+    setState(() {
+      _selectedSound = selected;
+      _musicController.text = selected.asset.title;
+      _musicArtistController.text = selected.creatorDisplayName;
+    });
+  }
+
+  Future<void> _openAudioStudio() async {
+    final selected = await context.push<AudioLibraryEntry>(
+      '${SparrowConstants.routeAudioStudio}?select=true',
+    );
+    if (selected != null) _applySelectedSound(selected);
+  }
+
+  Future<void> _removeSound() async {
+    if (_isPosting) return;
+    setState(() => _selectedSound = null);
+    await _audioPlayer.stop();
+  }
+
+  Future<void> _attachSelectedSound(String reelId) async {
+    final sound = _selectedSound;
+    if (sound == null) throw StateError('Choose a sound before retrying.');
+    if (mounted) setState(() => _uploadStage = 'Attaching sound…');
+    await _audioApi.attachAudio(
+      assetId: sound.asset.id,
+      parentType: AudioParentType.reel,
+      parentId: reelId,
+      role: 'soundtrack',
+    );
+  }
+
+  void _finishPublish() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Reel shared successfully!'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    context.pop();
+  }
+
+  Future<void> _retrySoundAttachment() async {
+    final reelId = _publishedReelId;
+    if (reelId == null) return;
+    if (_selectedSound == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose a sound before retrying.')),
+      );
+      return;
+    }
+    setState(() {
+      _isPosting = true;
+      _uploadStage = 'Attaching sound…';
+    });
+    try {
+      await _attachSelectedSound(reelId);
+      _finishPublish();
+    } catch (error) {
+      debugPrint('Reel sound attachment retry failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('The reel is published, but its sound is not attached yet. Check your connection and tap “Retry sound”.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isPosting = false);
+    }
+  }
+
   Future<void> _postReel() async {
+    if (_publishedReelId != null) {
+      await _retrySoundAttachment();
+      return;
+    }
     if (_selectedVideo == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -226,20 +339,16 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         'created_at': DateTime.now().toIso8601String(),
       });
       parentCreated = true;
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Reel shared successfully!'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        context.pop();
-      }
+      _publishedReelId = reelId;
+      if (_selectedSound != null) await _attachSelectedSound(reelId);
+      _finishPublish();
     } catch (e) {
+      debugPrint('Reel publishing failed: $e');
       var message = parentCreated
-          ? 'Reel was shared, but the screen closed with an error: $e'
-          : 'Failed to share reel: $e';
+          ? (_selectedSound != null
+              ? 'The reel is published, but its sound is not attached yet. Tap “Retry sound” to try again.'
+              : 'The reel was published, but the screen could not close cleanly.')
+          : 'Failed to share reel. Check your connection and try again.';
       if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
@@ -284,16 +393,18 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         ),
         actions: [
           TextButton(
-            onPressed: _isPosting || _selectedVideo == null ? null : _postReel,
+            onPressed: _isPosting || (_selectedVideo == null && _publishedReelId == null)
+                ? null
+                : _postReel,
             child: _isPosting
                 ? const SizedBox(
                     width: 20,
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
-                : const Text(
-                    'Share',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white),
+                : Text(
+                    _publishedReelId != null ? 'Retry sound' : 'Share',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white),
                   ),
           ),
         ],
@@ -531,7 +642,77 @@ class _CreateReelScreenState extends State<CreateReelScreen>
 
               const SizedBox(height: 12),
 
-              // Music
+              // Reusable community audio. The actual attachment is written by
+              // the checked RPC after the reel row has been created.
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Sound',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Colors.white),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isPosting ? null : _chooseSound,
+                    icon: const Icon(Icons.library_music_outlined),
+                    label: Text(_selectedSound == null ? 'Browse sounds' : 'Change sound'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isPosting ? null : () => unawaited(_openAudioStudio()),
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('Upload new'),
+                  ),
+                ],
+              ),
+              if (_selectedSound == null)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Choose from reusable uploads shared by Sparrow creators. Uploads are private unless their owner allows reuse.',
+                    style: TextStyle(color: SparrowColors.textSecondary, fontSize: 12),
+                  ),
+                )
+              else ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: SparrowColors.surfaceVariant,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: ListTile(
+                    leading: const Icon(Icons.music_note),
+                    title: Text(
+                      _selectedSound!.asset.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    subtitle: Text(
+                      '${_selectedSound!.creatorDisplayName} · '
+                      '${_formatDuration(Duration(milliseconds: _selectedSound!.asset.durationMs ?? 0))}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Remove selected sound',
+                      onPressed: _isPosting || _publishedReelId != null ? null : _removeSound,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: AudioPlayerWidget(
+                    controller: _audioPlayer,
+                    compact: true,
+                    showExport: false,
+                  ),
+                ),
+              ],
+
+              // Optional display credits remain editable independently of the
+              // reusable asset reference.
               TextField(
                 controller: _musicController,
                 maxLength: 160,

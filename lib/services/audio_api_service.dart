@@ -1,0 +1,748 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../config/constants.dart';
+import '../core/models/audio/audio_asset.dart';
+import '../core/models/audio/audio_project.dart';
+import '../core/models/audio/audio_render.dart';
+
+class AudioApiException implements Exception {
+  final int statusCode;
+  final String code;
+  final String message;
+
+  const AudioApiException(this.statusCode, this.code, this.message);
+
+  @override
+  String toString() => message;
+}
+
+@immutable
+class AudioLocalUpload {
+  final PlatformFile file;
+  final int byteSize;
+  final String sha256;
+  final String contentType;
+
+  const AudioLocalUpload({
+    required this.file,
+    required this.byteSize,
+    required this.sha256,
+    required this.contentType,
+  });
+}
+
+/// Authenticated client for the private Node/FFmpeg service and Supabase
+/// metadata. R2 credentials and the service-role key never enter this class.
+class AudioApiService {
+  static const int maxImportBytes = 200 * 1024 * 1024;
+  static const int maxExportBytes = 2 * 1024 * 1024 * 1024;
+  static const int maxLegacyWebExportBytes = 64 * 1024 * 1024;
+  static const int maxLegacyNativeExportBytes = 256 * 1024 * 1024;
+  static const Duration signedUrlRefreshSkew = Duration(seconds: 30);
+  static const String listColumns = [
+    'id', 'owner_id', 'source_asset_id', 'kind', 'original_name', 'title',
+    'mime_type', 'byte_size', 'sha256', 'duration_ms', 'sample_rate',
+    'channels', 'waveform', 'edit_settings', 'status', 'visibility',
+    'created_at', 'updated_at',
+  ].join(',');
+
+  static final AudioApiService _instance = AudioApiService._internal();
+  factory AudioApiService() => _instance;
+
+  final String? _baseUrlOverride;
+  final Future<String> Function()? _tokenOverride;
+  final String? Function()? _userIdOverride;
+  final SupabaseClient? _supabaseOverride;
+  final DateTime Function()? _clock;
+  final http.Client _client;
+  final Map<String, _PlaybackCacheEntry> _playbackCache = {};
+  int _cacheGeneration = 0;
+
+  AudioApiService._internal()
+      : _baseUrlOverride = null,
+        _tokenOverride = null,
+        _userIdOverride = null,
+        _supabaseOverride = null,
+        _clock = null,
+        _client = http.Client();
+
+  @visibleForTesting
+  AudioApiService.withDependencies({
+    required String baseUrl,
+    required Future<String> Function() accessToken,
+    String? Function()? currentUserId,
+    SupabaseClient? supabase,
+    http.Client? client,
+    DateTime Function()? clock,
+  })  : _baseUrlOverride = baseUrl,
+        _tokenOverride = accessToken,
+        _userIdOverride = currentUserId,
+        _supabaseOverride = supabase,
+        _clock = clock,
+        _client = client ?? http.Client();
+
+  DateTime get _now => _clock?.call() ?? DateTime.now().toUtc();
+
+  String? get _configuredBaseUrl => _normalizeBaseUrl(
+    _baseUrlOverride ?? SparrowConstants.audioApiUrl,
+  );
+
+  bool get isConfigured => _configuredBaseUrl != null;
+
+  SupabaseClient get _supabase {
+    final override = _supabaseOverride;
+    if (override != null) return override;
+    return Supabase.instance.client;
+  }
+
+  String? get _userId {
+    final override = _userIdOverride;
+    if (override != null) return override();
+    try {
+      return Supabase.instance.client.auth.currentUser?.id;
+    } on AssertionError {
+      return null;
+    }
+  }
+
+  static String? _normalizeBaseUrl(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+      return null;
+    }
+    final path = uri.path.endsWith('/') ? uri.path.substring(0, uri.path.length - 1) : uri.path;
+    return uri.replace(path: path).toString();
+  }
+
+  Future<String> _accessToken() async {
+    final override = _tokenOverride;
+    if (override != null) return override();
+    final auth = _supabase.auth;
+    var session = auth.currentSession;
+    final expiresAt = session?.expiresAt;
+    if (session != null && expiresAt != null &&
+        expiresAt <= _now.add(const Duration(seconds: 30)).millisecondsSinceEpoch ~/ 1000) {
+      final refreshed = await auth.refreshSession();
+      session = refreshed.session;
+    }
+    final token = session?.accessToken;
+    if (token == null || token.isEmpty) {
+      throw const AudioApiException(401, 'authentication_required', 'Sign in to use Audio Studio.');
+    }
+    return token;
+  }
+
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 30),
+    List<int> expectedStatus = const [200, 201, 202, 204],
+  }) async {
+    final base = _configuredBaseUrl;
+    if (base == null) {
+      throw const AudioApiException(
+        503,
+        'audio_not_configured',
+        'Audio Studio needs an HTTPS audio-service URL. Ask the maintainer to configure AUDIO_API_URL.',
+      );
+    }
+    final token = await _accessToken();
+    final uri = Uri.parse('$base$path');
+    final request = http.Request(method, uri)
+      ..headers.addAll({
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+        if (body != null) 'Content-Type': 'application/json',
+      });
+    if (body != null) request.body = jsonEncode(body);
+    final response = await _send(request, timeout);
+    if (!expectedStatus.contains(response.statusCode)) {
+      if (response.statusCode == 401) clearCache();
+      throw _responseError(response);
+    }
+    return response;
+  }
+
+  Future<http.Response> _send(http.BaseRequest request, Duration timeout) async {
+    final streamed = await _client.send(request).timeout(timeout);
+    return http.Response.fromStream(streamed).timeout(timeout);
+  }
+
+  AudioApiException _responseError(http.Response response) {
+    String code = 'audio_request_failed';
+    String message = 'The audio service could not complete the request.';
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        final error = decoded['error'];
+        if (error is Map<String, dynamic>) {
+          if (error['code'] is String) code = error['code'] as String;
+          if (error['message'] is String) message = error['message'] as String;
+        }
+      }
+    } on FormatException {
+      // Keep the generic, non-sensitive fallback for proxies/HTML errors.
+    }
+    return AudioApiException(response.statusCode, code, message);
+  }
+
+  Map<String, dynamic> _jsonMap(http.Response response) {
+    if (response.statusCode == 204 || response.body.isEmpty) return const {};
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid audio-service response.');
+    }
+    return decoded;
+  }
+
+  Future<AudioUploadTicket> createUpload({
+    required String fileName,
+    required String contentType,
+    required int byteSize,
+    String? title,
+  }) async {
+    final response = await _request('POST', '/v1/audio/uploads', body: {
+      'fileName': fileName,
+      'contentType': contentType,
+      'byteSize': byteSize,
+      if (title != null) 'title': title,
+    });
+    return AudioUploadTicket.fromJson(_jsonMap(response), _now);
+  }
+
+  Future<AudioLocalUpload> inspectLocalFile(PlatformFile file) async {
+    final extension = file.extension.toLowerCase();
+    final contentType = _contentTypes[extension];
+    if (contentType == null) {
+      throw const AudioApiException(
+        415,
+        'unsupported_audio_format',
+        'Use an MP3, WAV, OGG, FLAC, M4A, or AAC audio file.',
+      );
+    }
+    final reportedSize = file.lengthSync() ?? await file.length();
+    final completer = Completer<String>();
+    final hash = sha256.startChunkedConversion((digest) {
+      if (!completer.isCompleted) completer.complete(digest.toString());
+    });
+    var counted = 0;
+    await for (final chunk in file.readAsByteStream()) {
+      counted += chunk.length;
+      if (counted > maxImportBytes) {
+        throw const AudioApiException(413, 'audio_too_large', 'Audio imports are limited to 200 MB.');
+      }
+      hash.add(chunk);
+    }
+    hash.close();
+    final byteSize = reportedSize ?? counted;
+    if (byteSize != counted || byteSize < 1) {
+      throw const AudioApiException(409, 'file_changed', 'The selected file changed while it was being read.');
+    }
+    final digest = await completer.future;
+    return AudioLocalUpload(
+      file: file,
+      byteSize: byteSize,
+      sha256: digest,
+      contentType: contentType,
+    );
+  }
+
+  Future<AudioAsset> uploadLocalFile(
+    PlatformFile file, {
+    String? title,
+    void Function(double progress)? onProgress,
+  }) async {
+    final local = await inspectLocalFile(file);
+    final ticket = await createUpload(
+      fileName: file.name,
+      contentType: local.contentType,
+      byteSize: local.byteSize,
+      title: title,
+    );
+    var completionAttempted = false;
+    try {
+      // Only Content-Type goes to R2. In particular, the Supabase bearer token
+      // from _request() is never copied onto this presigned upload request.
+      final uploadRequest = http.StreamedRequest('PUT', Uri.parse(ticket.uploadUrl))
+        ..headers['Content-Type'] = ticket.contentType
+        ..contentLength = local.byteSize;
+      final responseFuture = _client.send(uploadRequest);
+      try {
+        var sent = 0;
+        await for (final chunk in local.file.readAsByteStream()) {
+          sent += chunk.length;
+          if (sent > local.byteSize) {
+            throw const AudioApiException(409, 'file_changed', 'The selected file grew during upload.');
+          }
+          uploadRequest.sink.add(chunk);
+          onProgress?.call(sent / local.byteSize);
+        }
+        if (sent != local.byteSize) {
+          throw const AudioApiException(409, 'file_changed', 'The selected file changed during upload.');
+        }
+        await uploadRequest.sink.close();
+      } catch (error) {
+        await uploadRequest.sink.close().catchError((_) {});
+        try {
+          await responseFuture;
+        } catch (_) {
+          // Preserve the local file/stream error rather than a secondary HTTP error.
+        }
+        rethrow;
+      }
+      final streamed = await responseFuture.timeout(const Duration(minutes: 10));
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AudioApiException(
+          response.statusCode,
+          'upload_failed',
+          'Cloudflare R2 did not accept the upload. Retry the import.',
+        );
+      }
+      completionAttempted = true;
+      final complete = await _request(
+        'POST',
+        '/v1/audio/uploads/${ticket.assetId}/complete',
+        body: {'sha256': local.sha256, 'byteSize': local.byteSize},
+        timeout: const Duration(minutes: 10),
+      );
+      final payload = _jsonMap(complete);
+      final asset = payload['asset'];
+      if (asset is! Map<String, dynamic>) throw const FormatException('Missing uploaded asset.');
+      return AudioAsset.fromJson(asset);
+    } catch (error) {
+      // Before completion there is no ready asset whose committed response we
+      // could accidentally delete. After completion is attempted, leave any
+      // ambiguous result for explicit user cleanup instead.
+      if (!completionAttempted) {
+        try {
+          await deleteAsset(ticket.assetId);
+        } catch (cleanupError) {
+          debugPrint('Partial audio upload cleanup failed: $cleanupError');
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<AudioPlayback> getPlayback(
+    String assetId, {
+    AudioParentType? parentType,
+    String? parentId,
+    bool download = false,
+    bool forceRefresh = false,
+  }) async {
+    if ((parentType == null) != (parentId == null)) {
+      throw ArgumentError('parentType and parentId must be supplied together.');
+    }
+    final purpose = download ? 'download' : 'preview';
+    final userId = _userId;
+    final key = '$userId|$assetId|${parentType?.wireName}|$parentId|$purpose';
+    final cached = _playbackCache[key];
+    if (!forceRefresh && cached != null && _now.add(signedUrlRefreshSkew).isBefore(cached.expiresAt)) {
+      return cached.playback;
+    }
+    final generation = _cacheGeneration;
+    final response = await _request('POST', '/v1/audio/assets/$assetId/playback', body: {
+      if (parentType != null) 'parentType': parentType.wireName,
+      if (parentId != null) 'parentId': parentId,
+      'purpose': purpose,
+    });
+    final payload = _jsonMap(response);
+    final url = payload['url'];
+    final expiresIn = payload['expiresIn'];
+    final rawAsset = payload['asset'];
+    if (url is! String || expiresIn is! num || expiresIn <= 0 || rawAsset is! Map<String, dynamic>) {
+      throw const FormatException('Invalid playback response.');
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.hasFragment) {
+      throw const FormatException('Invalid signed playback URL.');
+    }
+    final playback = AudioPlayback(
+      url: url,
+      expiresAt: _now.add(Duration(seconds: expiresIn.toInt())),
+      asset: AudioAsset.fromJson(rawAsset),
+    );
+    if (generation != _cacheGeneration) {
+      throw const AudioApiException(409, 'authorization_changed', 'Account access changed; retry playback.');
+    }
+    if (userId != null && !download) _playbackCache[key] = _PlaybackCacheEntry(playback);
+    return playback;
+  }
+
+  Future<AudioAsset> extractAudio(
+    String mediaReference, {
+    AudioParentType? parentType,
+    String? parentId,
+  }) async {
+    if (!mediaReference.startsWith('supabase://')) {
+      throw const AudioApiException(400, 'invalid_source', 'Choose a private Sparrow video reference.');
+    }
+    final response = await _request('POST', '/v1/audio/extractions', body: {
+      'mediaReference': mediaReference,
+      if (parentType != null) 'parentType': parentType.wireName,
+      if (parentId != null) 'parentId': parentId,
+    }, timeout: const Duration(minutes: 10));
+    final asset = _jsonMap(response)['asset'];
+    if (asset is! Map<String, dynamic>) throw const FormatException('Missing extracted asset.');
+    return AudioAsset.fromJson(asset);
+  }
+
+  Future<AudioRenderJob> render(AudioProject project, {required bool useLoopRange}) async {
+    final response = await _request(
+      'POST',
+      '/v1/audio/assets/${project.assetId}/render',
+      body: {'settings': project.renderSettings(useLoopRange: useLoopRange)},
+    );
+    final job = _jsonMap(response)['job'];
+    if (job is! Map<String, dynamic>) throw const FormatException('Missing render job.');
+    return AudioRenderJob.fromJson(job);
+  }
+
+  Future<AudioRenderJob> getRenderJob(String jobId) async {
+    final response = await _request('GET', '/v1/audio/render-jobs/$jobId');
+    final job = _jsonMap(response)['job'];
+    if (job is! Map<String, dynamic>) throw const FormatException('Missing render job.');
+    return AudioRenderJob.fromJson(job);
+  }
+
+  Future<AudioRenderJob> waitForRender(
+    String jobId, {
+    void Function(AudioRenderJob job)? onUpdate,
+    Duration timeout = const Duration(minutes: 15),
+  }) async {
+    final deadline = _now.add(timeout);
+    while (_now.isBefore(deadline)) {
+      final job = await getRenderJob(jobId);
+      onUpdate?.call(job);
+      if (job.status == AudioRenderStatus.ready) {
+        if (job.resultAssetId == null) throw const FormatException('Render completed without an asset.');
+        return job;
+      }
+      if (job.status == AudioRenderStatus.failed) {
+        throw AudioApiException(
+          409,
+          job.errorCode ?? 'render_failed',
+          'The high-quality render failed. Try a shorter A/B range or retry.',
+        );
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    throw const AudioApiException(408, 'render_timeout', 'Render status timed out. Check the job again shortly.');
+  }
+
+  Future<List<AudioAsset>> listMyAssets({int limit = 100}) async {
+    final userId = _userId;
+    if (userId == null) throw const AudioApiException(401, 'authentication_required', 'Sign in to open your library.');
+    final response = await _supabase.from(SparrowConstants.tableAudioAssets)
+        .select(listColumns)
+        .eq('owner_id', userId)
+        .order('created_at', ascending: false)
+        .limit(limit.clamp(1, 100));
+    final assets = <AudioAsset>[];
+    for (final row in response) {
+      try {
+        assets.add(AudioAsset.fromJson(Map<String, dynamic>.from(row)));
+      } on FormatException catch (error) {
+        debugPrint('Skipping malformed audio metadata: $error');
+      } on TypeError catch (error) {
+        debugPrint('Skipping malformed audio metadata: $error');
+      }
+    }
+    return assets;
+  }
+
+  /// Browses ready uploads whose owners explicitly marked them reusable. RLS
+  /// still applies profile privacy, blocks, and every other audience rule.
+  Future<List<AudioLibraryEntry>> browseCommunityAudio({
+    String query = '',
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    if (limit < 1 || limit > 50 || offset < 0 || offset > 10000) {
+      throw ArgumentError('Invalid community audio page.');
+    }
+    var request = _supabase.from(SparrowConstants.tableAudioAssets)
+        .select(listColumns)
+        .eq('status', 'ready')
+        .eq('visibility', 'everyone')
+        .order('created_at', ascending: false);
+    // Remove PostgREST pattern/filter punctuation rather than interpolating
+    // arbitrary user input into an .or() expression.
+    final search = query.trim().replaceAll(RegExp(r'[%_,()\\.]'), ' ').trim();
+    if (search.isNotEmpty) {
+      request = request.or('title.ilike.%$search%,original_name.ilike.%$search%');
+    }
+    final response = await request.range(offset, offset + limit - 1);
+    final assets = <AudioAsset>[];
+    for (final row in response) {
+      try {
+        assets.add(AudioAsset.fromJson(Map<String, dynamic>.from(row)));
+      } on FormatException catch (error) {
+        debugPrint('Skipping malformed community audio metadata: $error');
+      } on TypeError catch (error) {
+        debugPrint('Skipping malformed community audio metadata: $error');
+      }
+    }
+    if (assets.isEmpty) return const [];
+    final ownerIds = assets.map((asset) => asset.ownerId).toSet().toList();
+    final profileRows = ownerIds.isEmpty
+        ? const []
+        : await _supabase.from(SparrowConstants.tableProfiles)
+            .select('id,username,display_name,avatar_url')
+            .inFilter('id', ownerIds);
+    final profiles = <String, Map<String, dynamic>>{};
+    for (final row in profileRows) {
+      final map = Map<String, dynamic>.from(row);
+      final id = map['id'];
+      if (id is String) profiles[id] = map;
+    }
+    return assets.map((asset) => AudioLibraryEntry.fromAsset(
+      asset,
+      profiles[asset.ownerId],
+    )).toList();
+  }
+
+  Future<AudioAsset> setAudioReusable(
+    String assetId, {
+    required bool reusable,
+    required bool rightsConfirmed,
+  }) async {
+    final response = await _request(
+      'POST',
+      '/v1/audio/assets/$assetId/sharing',
+      body: {
+        'reusable': reusable,
+        'rightsConfirmed': rightsConfirmed,
+      },
+    );
+    final asset = _jsonMap(response)['asset'];
+    if (asset is! Map<String, dynamic>) {
+      throw const FormatException('Missing shared audio asset.');
+    }
+    clearCache();
+    return AudioAsset.fromJson(asset);
+  }
+
+  Future<void> renameAsset(String assetId, String title) async {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty || trimmed.length > 255) throw ArgumentError('Enter a title up to 255 characters.');
+    final userId = _userId;
+    if (userId == null) throw const AudioApiException(401, 'authentication_required', 'Sign in to edit your library.');
+    await _supabase.from(SparrowConstants.tableAudioAssets)
+        .update({'title': trimmed})
+        .eq('id', assetId)
+        .eq('owner_id', userId);
+  }
+
+  Future<void> attachAudio({
+    required String assetId,
+    required AudioParentType parentType,
+    required String parentId,
+    String role = 'soundtrack',
+  }) async {
+    await _supabase.rpc('sparrow_attach_audio', params: {
+      'p_asset_id': assetId,
+      'p_parent_type': parentType.wireName,
+      'p_parent_id': parentId,
+      'p_role': role,
+    });
+    clearCache();
+  }
+
+  Future<void> detachAudio({
+    required String assetId,
+    required AudioParentType parentType,
+    required String parentId,
+    required String role,
+  }) async {
+    await _supabase.rpc('sparrow_detach_audio', params: {
+      'p_asset_id': assetId,
+      'p_parent_type': parentType.wireName,
+      'p_parent_id': parentId,
+      'p_role': role,
+    });
+    clearCache();
+  }
+
+  Future<void> reportAsset({
+    required String assetId,
+    required String reason,
+    String details = '',
+  }) async {
+    final userId = _userId;
+    if (userId == null) throw const AudioApiException(401, 'authentication_required', 'Sign in to report audio.');
+    await _supabase.from(SparrowConstants.tableAudioReports).insert({
+      'asset_id': assetId,
+      'reporter_id': userId,
+      'reason': reason.trim(),
+      'details': details.trim(),
+    });
+  }
+
+  Future<void> deleteAsset(String assetId) async {
+    await _request('DELETE', '/v1/audio/assets/$assetId');
+    clearCache();
+  }
+
+  /// Saves a rendered WAV through the platform save dialog. Android receives
+  /// a backpressure-aware stream; legacy platforms have an explicit memory cap.
+  /// The returned null means the user cancelled the save dialog.
+  Future<Uri?> savePlaybackToDevice(
+    AudioPlayback playback, {
+    String? fileName,
+  }) async {
+    final asset = playback.asset;
+    if (!const {'audio/wav', 'audio/x-wav', 'audio/wave'}.contains(asset.mimeType)) {
+      throw const AudioApiException(415, 'invalid_export', 'Only rendered WAV audio can be saved here.');
+    }
+    final expectedHash = asset.sha256;
+    if (expectedHash == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedHash)) {
+      throw const AudioApiException(409, 'missing_checksum', 'The rendered WAV has no verified SHA-256.');
+    }
+    if (asset.byteSize < 1 || asset.byteSize > maxExportBytes) {
+      throw const AudioApiException(413, 'export_too_large', 'The rendered WAV exceeds the 2 GB save limit.');
+    }
+    final safeTitle = asset.title
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]+'), '-')
+        .replaceAll(RegExp(r'-+'), '-')
+        .trim();
+    final baseName = safeTitle.isEmpty ? 'sparrow-render' : safeTitle;
+    final normalizedName = baseName.toLowerCase().endsWith('.wav')
+        ? baseName
+        : '$baseName.wav';
+    final normalizedFileName = fileName ?? normalizedName;
+
+    if (FilePicker.supportsSaveFileFromStream) {
+      return FilePicker.saveFileFromStream(
+        fileName: normalizedFileName,
+        mimeType: 'audio/wav',
+        dialogTitle: 'Save rendered WAV',
+        data: _verifiedDownload(playback, maxBytes: maxExportBytes),
+      );
+    }
+
+    final legacyLimit = kIsWeb ? maxLegacyWebExportBytes : maxLegacyNativeExportBytes;
+    if (asset.byteSize > legacyLimit) {
+      throw AudioApiException(
+        413,
+        'export_memory_limit',
+        'This save dialog requires the whole file in memory. The limit here is '
+            '${legacyLimit ~/ (1024 * 1024)} MB; use Android streamed save or render a shorter A/B range.',
+      );
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in _verifiedDownload(playback, maxBytes: legacyLimit)) {
+      builder.add(chunk);
+    }
+    return FilePicker.saveFile(
+      fileName: normalizedFileName,
+      mimeType: 'audio/wav',
+      dialogTitle: 'Save rendered WAV',
+      bytes: builder.takeBytes(),
+    );
+  }
+
+  Stream<Uint8List> _verifiedDownload(
+    AudioPlayback playback, {
+    required int maxBytes,
+  }) async* {
+    final asset = playback.asset;
+    final expectedHash = asset.sha256!;
+    final uri = Uri.tryParse(playback.url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.hasFragment) {
+      throw const AudioApiException(400, 'invalid_playback_url', 'The WAV download URL is invalid.');
+    }
+    final request = http.Request('GET', uri)
+      ..headers['Accept'] = 'audio/wav,application/octet-stream';
+    final response = await _client.send(request).timeout(const Duration(seconds: 60));
+    if (response.statusCode != 200) {
+      throw AudioApiException(
+        response.statusCode,
+        'download_denied',
+        'The private WAV download was denied or expired. Retry the render download.',
+      );
+    }
+    final declared = response.contentLength ?? -1;
+    if (declared > maxBytes || (declared >= 0 && declared != asset.byteSize)) {
+      throw const AudioApiException(409, 'size_mismatch', 'The WAV size did not match its render metadata.');
+    }
+
+    final digestCompleter = Completer<String>();
+    final hash = sha256.startChunkedConversion((digest) {
+      if (!digestCompleter.isCompleted) digestCompleter.complete(digest.toString());
+    });
+    var hashClosed = false;
+    var total = 0;
+    try {
+      await for (final chunk in response.content) {
+        total += chunk.length;
+        if (total > maxBytes || total > asset.byteSize) {
+          throw const AudioApiException(413, 'size_mismatch', 'The WAV exceeded its verified size limit.');
+        }
+        hash.add(chunk);
+        yield chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+      }
+      if (total != asset.byteSize) {
+        throw const AudioApiException(409, 'incomplete_download', 'The WAV download was incomplete.');
+      }
+      hash.close();
+      hashClosed = true;
+      final digest = await digestCompleter.future;
+      if (digest != expectedHash) {
+        throw const AudioApiException(409, 'checksum_mismatch', 'The WAV checksum did not match. Delete it and retry.');
+      }
+    } finally {
+      if (!hashClosed) hash.close();
+    }
+  }
+
+  String referenceFor({
+    required String assetId,
+    required AudioParentType parentType,
+    required String parentId,
+  }) {
+    return Uri(
+      scheme: 'sparrow-audio',
+      host: assetId,
+      queryParameters: {
+        'parentType': parentType.wireName,
+        'parentId': parentId,
+      },
+    ).toString();
+  }
+
+  void clearCache() {
+    _cacheGeneration++;
+    _playbackCache.clear();
+  }
+
+  static const Map<String, String> _contentTypes = {
+    'mp3': 'audio/mpeg',
+    'wav': 'audio/wav',
+    'ogg': 'audio/ogg',
+    'flac': 'audio/flac',
+    'm4a': 'audio/mp4',
+    'aac': 'audio/aac',
+  };
+}
+
+@immutable
+class _PlaybackCacheEntry {
+  final AudioPlayback playback;
+  DateTime get expiresAt => playback.expiresAt;
+  const _PlaybackCacheEntry(this.playback);
+}

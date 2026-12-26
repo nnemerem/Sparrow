@@ -15,6 +15,7 @@ import 'package:sparrow/presentation/screens/profile/profile_screen.dart';
 import 'package:sparrow/presentation/screens/create/create_chirp_screen.dart';
 import 'package:sparrow/presentation/screens/create/create_reel_screen.dart';
 import 'package:sparrow/presentation/screens/create/create_story_screen.dart';
+import 'package:sparrow/presentation/screens/audio/audio_studio_screen.dart';
 import 'package:sparrow/presentation/screens/chirp/chirp_detail_screen.dart';
 import 'package:sparrow/presentation/screens/reels/reel_detail_screen.dart';
 import 'package:sparrow/presentation/screens/profile/user_profile_screen.dart';
@@ -312,6 +313,13 @@ final GoRouter appRouter = GoRouter(
       path: SparrowConstants.routeCreateStory,
       name: 'create-story',
       builder: (context, state) => const CreateStoryScreen(),
+    ),
+    GoRoute(
+      path: SparrowConstants.routeAudioStudio,
+      name: 'audio-studio',
+      builder: (context, state) => AudioStudioScreen(
+        pickerMode: state.uri.queryParameters['select'] == 'true',
+      ),
     ),
 
     // Report route (top-level, accessible from anywhere)

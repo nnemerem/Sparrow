@@ -23,15 +23,18 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="BookNest">
+  <meta name="apple-mobile-web-app-title" content="Sparrow">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <meta name="theme-color" content="#071A3D">
-  <title>BookNest</title>
+  <title>Sparrow</title>
   <link rel="manifest" href="manifest.json">
+  <!-- SoLoud loads its single- or multi-threaded WASM build. COOP/COEP are
+       optional; cross-origin isolation enables the AudioWorklet build. -->
+  <script src="assets/packages/flutter_soloud/web/init_soloud.js" defer></script>
 </head>
 <body>
   <!--
