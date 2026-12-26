@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
@@ -664,7 +665,7 @@ class _SearchScreenState extends State<SearchScreen> {
             if (mediaUrl != null)
               ClipRRect(
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                child: CachedNetworkImage(
+                child: SparrowMediaImage(
                   imageUrl: mediaUrl,
                   height: 140,
                   width: 150,
@@ -1029,7 +1030,7 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: chirpId != null
           ? () => context.push('${SparrowConstants.routeFeed}/chirp/$chirpId')
           : null,
-      child: CachedNetworkImage(
+      child: SparrowMediaImage(
         imageUrl: mediaUrl,
         fit: BoxFit.cover,
         placeholder: (context, url) => Container(color: SparrowColors.surfaceVariant),
@@ -1060,7 +1061,7 @@ class _SearchScreenState extends State<SearchScreen> {
         fit: StackFit.expand,
         children: [
           if (thumbnailUrl != null)
-            CachedNetworkImage(
+            SparrowMediaImage(
               imageUrl: thumbnailUrl,
               fit: BoxFit.cover,
               placeholder: (context, url) => Container(color: SparrowColors.surfaceVariant),

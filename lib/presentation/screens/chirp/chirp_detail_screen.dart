@@ -12,7 +12,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/media_video_service.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/core/utils/comment_sort.dart';
 import 'package:sparrow/core/utils/comment_filter.dart';
@@ -1128,7 +1130,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             label: altText?.isNotEmpty == true ? altText : (isVideo ? 'Video' : 'Photo'),
             child: isVideo
                 ? _VideoPlayerWidget(videoUrl: mediaUrl)
-                : CachedNetworkImage(
+                : SparrowMediaImage(
               imageUrl: mediaUrl,
               fit: BoxFit.cover,
               width: double.infinity,
@@ -2206,31 +2208,83 @@ class _VideoPlayerWidget extends StatefulWidget {
 
 class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
   late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
+  bool _hasError = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() {
-            _isInitialized = true;
-            _controller.setLooping(true);
-            _controller.play();
-          });
-        }
-      });
+    _initialize();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoUrl != widget.videoUrl) _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final generation = ++_initializationGeneration;
+    _isInitialized = false;
+    _hasError = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      await previous.dispose();
+    }
+    if (!mounted || generation != _initializationGeneration) return;
+    try {
+      final controller = await MediaVideoService.createController(widget.videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.play();
+      if (mounted && generation == _initializationGeneration && _controllerCreated) {
+        setState(() => _isInitialized = true);
+      }
+    } catch (_) {
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        await controller.dispose();
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _hasError = true);
+      }
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_hasError) {
+      return Container(
+        color: SparrowColors.surfaceVariant,
+        height: MediaQuery.of(context).size.width,
+        child: const Center(child: Icon(Icons.videocam_off_outlined)),
+      );
+    }
     if (!_isInitialized) {
       return Container(
         color: SparrowColors.surfaceVariant,

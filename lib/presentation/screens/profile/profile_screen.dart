@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/router.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
@@ -1122,7 +1123,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: mediaUrl,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
@@ -1210,7 +1211,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: thumb,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(

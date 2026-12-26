@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node owner_story_analytics_test.mjs && node conversation_write_api_test.mjs && node for_you_pagination_test.mjs"
+    "test": "node owner_story_analytics_test.mjs && node conversation_write_api_test.mjs && node for_you_pagination_test.mjs && node private_media_storage_test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4"

@@ -63,6 +63,7 @@ class SparrowConstants {
   static const String bucketChirps = 'posts';
   static const String bucketReels = 'reels';
   static const String bucketStories = 'stories';
+  static const String bucketChat = 'chat';
 
   // Database tables
   static const String tableProfiles = 'profiles';

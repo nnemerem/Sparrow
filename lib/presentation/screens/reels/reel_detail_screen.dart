@@ -11,6 +11,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/media_video_service.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/presentation/components/share_sheet.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
@@ -59,7 +60,10 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   String? _replyingTo;
   final Map<String, TextEditingController> _replyControllers = {};
   late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
+  bool _hasVideoError = false;
   bool _isPlaying = true;
   double _playbackSpeed = 1;
 
@@ -205,7 +209,14 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     _commentController.dispose();
     _commentSearchController.dispose();
     for (final c in _replyControllers.values) c.dispose();
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    _isPlaying = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -219,7 +230,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   }
 
   Future<void> _openReport() async {
-    final wasPlaying = _isPlaying && _controller.value.isInitialized;
+    final wasPlaying = _controllerCreated && _isPlaying && _controller.value.isInitialized;
     if (wasPlaying) await _controller.pause();
     if (!mounted) return;
 
@@ -289,21 +300,54 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     }
   }
 
-  void _initializeVideo() {
+  Future<void> _initializeVideo() async {
+    final generation = ++_initializationGeneration;
     final videoUrl = _reel?['video_url'] as String?;
-    if (videoUrl == null) return;
+    _isInitialized = false;
+    _isPlaying = false;
+    _hasVideoError = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      await previous.dispose();
+    }
+    if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
 
-    _controller = VideoPlayerController.networkUrl(Uri.parse(videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() {
-            _isInitialized = true;
-            _controller.setLooping(true);
-            _controller.play();
-            _isPlaying = true;
-          });
-        }
-      });
+    try {
+      final controller = await MediaVideoService.createController(videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.play();
+      if (mounted && generation == _initializationGeneration && _controllerCreated) {
+        setState(() {
+          _isInitialized = true;
+          _isPlaying = true;
+        });
+      }
+    } catch (_) {
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        _isPlaying = false;
+        await controller.dispose();
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() {
+          _isInitialized = false;
+          _isPlaying = false;
+          _hasVideoError = true;
+        });
+      }
+    }
   }
 
   Future<void> _loadComments() async {
@@ -861,6 +905,8 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                   ),
                 ),
               )
+            else if (_hasVideoError)
+              const Center(child: Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 42))
             else
               Center(child: CircularProgressIndicator(color: SparrowColors.primary)),
 

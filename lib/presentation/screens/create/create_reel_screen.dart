@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
 
 class CreateReelScreen extends StatefulWidget {
   const CreateReelScreen({super.key});
@@ -170,41 +172,50 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       _uploadStage = 'Uploading video…';
     });
 
+    final uploaded = <UploadedMedia>[];
+    var parentCreated = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
-      if (currentUserId == null) return;
-
-      // Upload video
-      final bytes = await _selectedVideo!.readAsBytes();
-      final fileName = '${currentUserId}_reel_${DateTime.now().millisecondsSinceEpoch}.mp4';
-
-      final videoUrl = await SupabaseService().uploadFile(
+      if (currentUserId == null) {
+        throw StateError('Sign in before sharing a reel.');
+      }
+      final reelId = const Uuid().v4();
+      final videoBytes = await _selectedVideo!.readAsBytes();
+      final video = await SupabaseService().uploadMedia(
         bucket: SparrowConstants.bucketReels,
-        path: fileName,
-        bytes: bytes,
-        contentType: 'video/mp4',
+        path: '$currentUserId/$reelId/${const Uuid().v4()}',
+        bytes: videoBytes,
       );
+      uploaded.add(video);
+      if (video.spec.kind != MediaUploadKind.video) {
+        throw const MediaValidationException('A reel requires a video file.');
+      }
 
-      String? thumbnailUrl;
+      UploadedMedia? cover;
       if (_selectedCover != null) {
         if (mounted) setState(() => _uploadStage = 'Uploading cover image…');
         final coverBytes = await _selectedCover!.readAsBytes();
-        thumbnailUrl = await SupabaseService().uploadFile(
+        cover = await SupabaseService().uploadMedia(
           bucket: SparrowConstants.bucketReels,
-          path: '${currentUserId}_reel_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          path: '$currentUserId/$reelId/${const Uuid().v4()}',
           bytes: coverBytes,
-          contentType: 'image/jpeg',
         );
+        uploaded.add(cover);
+        if (cover.spec.kind != MediaUploadKind.image) {
+          throw const MediaValidationException('A reel cover must be an image.');
+        }
       }
 
       if (mounted) setState(() => _uploadStage = 'Publishing reel…');
-      // Create reel
+      // Treat the insert response as the commit boundary; a later SELECT must
+      // never cause cleanup of media referenced by an already-created reel.
       await SupabaseService().client.from(SparrowConstants.tableReels).insert({
+        'id': reelId,
         'user_id': currentUserId,
         'caption': _captionController.text.trim(),
         'accessibility_description': normalizeReelDescription(_descriptionController.text),
-        'video_url': videoUrl,
-        'thumbnail_url': thumbnailUrl,
+        'video_url': video.reference,
+        'thumbnail_url': cover?.reference,
         'music_title': _musicController.text.trim().isEmpty ? null : _musicController.text.trim(),
         'music_artist': _musicArtistController.text.trim().isEmpty
             ? null
@@ -212,6 +223,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         'duration_seconds': _videoDuration.inSeconds,
         'created_at': DateTime.now().toIso8601String(),
       });
+      parentCreated = true;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -223,10 +235,17 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         context.pop();
       }
     } catch (e) {
+      var message = parentCreated
+          ? 'Reel was shared, but the screen closed with an error: $e'
+          : 'Failed to share reel: $e';
+      if (!parentCreated && uploaded.isNotEmpty) {
+        final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
+        if (cleanupError != null) message = '$message\n$cleanupError';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to chirp reel: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: SparrowColors.error,
             behavior: SnackBarBehavior.floating,
           ),

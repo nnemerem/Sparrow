@@ -6,6 +6,7 @@ import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/creator_analytics.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/utils/for_you_post_mapper.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/services/media_service.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 
@@ -138,6 +139,7 @@ class SupabaseService {
   // Sign out
   Future<void> signOut() async {
     await auth.signOut();
+    MediaService().clearCache();
   }
 
   // Reset password
@@ -337,37 +339,68 @@ class SupabaseService {
     }
   }
 
-  /// Upload a new media object or throw; never silently skip a failed upload.
-  Future<String> uploadFile({
+  /// Validates and uploads an immutable object, then returns its stored reference.
+  /// Private buckets return supabase:// references, never public URLs.
+  Future<UploadedMedia> uploadMedia({
     required String bucket,
     required String path,
     required List<int> bytes,
-    String? contentType,
   }) async {
-    if (bucket.trim().isEmpty || path.trim().isEmpty) {
-      throw ArgumentError('A bucket and object path are required.');
+    final ownerId = currentUser?.id;
+    if (ownerId == null) {
+      throw StateError('Sign in before uploading media.');
     }
-    if (bytes.isEmpty) throw ArgumentError('Cannot upload an empty file.');
+    MediaService.validateUploadPath(
+      bucket: bucket,
+      path: path,
+      ownerId: ownerId,
+    );
+    final spec = inspectMediaUpload(bucket: bucket, bytes: bytes);
 
     await client.storage.from(bucket).uploadBinary(
       path,
       Uint8List.fromList(bytes),
       fileOptions: FileOptions(
-        contentType: contentType,
+        contentType: spec.mimeType,
         upsert: false,
       ),
     );
-    final url = MediaService.getPublicUrl(bucket: bucket, path: path);
-    if (url.isEmpty) throw StateError('Storage returned an empty media URL.');
-    return url;
+    final reference = MediaService.getMediaReference(
+      bucket: bucket,
+      path: path,
+    );
+    return UploadedMedia(
+      bucket: bucket,
+      path: path,
+      reference: reference,
+      spec: spec,
+    );
   }
 
-  // Delete file from storage
+  // Delete file from storage. RLS-denied removes may return HTTP success with
+  // an empty list, so an empty result must not be reported as a deleted object.
   Future<void> deleteFile(String bucket, String path) async {
-    await client.storage.from(bucket).remove([path]);
+    final removed = await client.storage.from(bucket).remove([path]);
+    if (removed.isEmpty) {
+      throw StateError('Storage did not remove the requested object.');
+    }
   }
 
-  // Get public URL
+  /// Attempts every cleanup and returns a user-safe error when any object remains.
+  Future<String?> cleanupUploadedMedia(Iterable<UploadedMedia> uploaded) async {
+    var failed = 0;
+    for (final item in uploaded) {
+      try {
+        await deleteFile(item.bucket, item.path);
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (failed == 0) return null;
+    return '$failed uploaded file(s) could not be cleaned up. Retry or contact support.';
+  }
+
+  // Get a public avatar URL. Private media uses MediaService.resolveUrl.
   String getPublicUrl(String bucket, String path) {
     return MediaService.getPublicUrl(bucket: bucket, path: path);
   }

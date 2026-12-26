@@ -4,10 +4,12 @@ import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/reel_playback_speed.dart';
 import 'package:sparrow/core/utils/reel_watch_progress.dart';
+import 'package:sparrow/services/media_video_service.dart';
 
 typedef FlutterCallback = void Function(String reelId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String reelId);
@@ -49,6 +51,8 @@ class ReelCard extends StatefulWidget {
 
 class _ReelCardState extends State<ReelCard> {
   late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
   bool _isPlaying = false;
   bool _showControls = true;
@@ -64,37 +68,74 @@ class _ReelCardState extends State<ReelCard> {
   @override
   void didUpdateWidget(covariant ReelCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isCurrent != oldWidget.isCurrent) {
-      if (widget.isCurrent && _isInitialized) {
-        _controller.play();
-        setState(() => _isPlaying = true);
-      } else {
-        _controller.pause();
-        setState(() => _isPlaying = false);
-      }
+    if (widget.reel['video_url'] != oldWidget.reel['video_url']) {
+      _initializeVideo();
+      return;
+    }
+    if (!_controllerCreated || widget.isCurrent == oldWidget.isCurrent) return;
+    if (widget.isCurrent && _isInitialized) {
+      _controller.play();
+      setState(() => _isPlaying = true);
+    } else if (_isInitialized) {
+      _controller.pause();
+      setState(() => _isPlaying = false);
     }
   }
 
   Future<void> _initializeVideo() async {
+    final generation = ++_initializationGeneration;
     final videoUrl = widget.reel['video_url'] as String?;
-    if (videoUrl == null) return;
+    _isInitialized = false;
+    _isPlaying = false;
+    _reportedHighCompletion = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      await previous.dispose();
+    }
+    if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
 
-    _controller = VideoPlayerController.networkUrl(Uri.parse(videoUrl));
     try {
-      await _controller.initialize();
-      _controller.setLooping(true);
-      _controller.addListener(_reportHighCompletion);
-      if (mounted) {
+      final controller = await MediaVideoService.createController(videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      await controller.initialize();
+      if (!mounted ||
+          generation != _initializationGeneration ||
+          !_controllerCreated) {
+        return;
+      }
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      controller.addListener(_reportHighCompletion);
+      if (mounted && generation == _initializationGeneration) {
         setState(() {
           _isInitialized = true;
           if (widget.isCurrent) {
-            _controller.play();
+            controller.play();
             _isPlaying = true;
           }
         });
       }
-    } catch (e) {
-      // Video failed to load
+    } catch (_) {
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        _isPlaying = false;
+        controller.removeListener(_reportHighCompletion);
+        await controller.dispose();
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() {
+          _isInitialized = false;
+          _isPlaying = false;
+        });
+      }
     }
   }
 
@@ -159,7 +200,15 @@ class _ReelCardState extends State<ReelCard> {
 
   @override
   void dispose() {
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    _isPlaying = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.removeListener(_reportHighCompletion);
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -207,7 +256,7 @@ class _ReelCardState extends State<ReelCard> {
             Semantics(
               label: accessibleLabel,
               image: true,
-              child: CachedNetworkImage(
+              child: SparrowMediaImage(
                 imageUrl: thumbnailUrl,
               fit: BoxFit.cover,
               width: double.infinity,

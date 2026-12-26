@@ -7,12 +7,14 @@ import 'package:go_router/go_router.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'package:video_player/video_player.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/social_feed_format.dart';
 import 'package:sparrow/presentation/components/animated_action_button.dart';
 import 'package:sparrow/presentation/components/double_tap_flutter_burst.dart';
 import 'package:sparrow/presentation/components/flutters_list_sheet.dart';
+import 'package:sparrow/services/media_video_service.dart';
 
 typedef FlutterCallback = void Function(String chirpId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String chirpId);
@@ -277,7 +279,7 @@ class ChirpCard extends StatelessWidget {
       child: SizedBox.expand(
         child: isVideo
             ? _VideoPlayerWidget(videoUrl: mediaUrl)
-            : CachedNetworkImage(
+            : SparrowMediaImage(
                 imageUrl: mediaUrl,
                 fit: BoxFit.cover,
                 width: double.infinity,
@@ -625,7 +627,9 @@ class _VideoPlayerWidget extends StatefulWidget {
 }
 
 class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
-  late final VideoPlayerController _controller;
+  late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
   bool _hasError = false;
   bool _isMuted = true;
@@ -633,33 +637,67 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl));
-    _controller.addListener(_onVideoChanged);
     _initialize();
   }
 
+  @override
+  void didUpdateWidget(covariant _VideoPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoUrl != widget.videoUrl) _initialize();
+  }
+
   Future<void> _initialize() async {
+    final generation = ++_initializationGeneration;
+    _isInitialized = false;
+    _hasError = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      previous.removeListener(_onVideoChanged);
+      await previous.dispose();
+    }
+    if (!mounted || generation != _initializationGeneration) return;
     try {
-      await _controller.initialize();
-      if (!mounted) return;
-      await _controller.setLooping(true);
-      if (!mounted) return;
-      await _controller.setVolume(0);
-      if (!mounted) return;
-      await _controller.play();
-      if (mounted) setState(() => _isInitialized = true);
+      final controller = await MediaVideoService.createController(widget.videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      controller.addListener(_onVideoChanged);
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration) return;
+      await controller.setVolume(0);
+      if (!mounted || generation != _initializationGeneration) return;
+      await controller.play();
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _isInitialized = true);
+      }
     } catch (_) {
-      if (mounted) setState(() => _hasError = true);
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        controller.removeListener(_onVideoChanged);
+        await controller.dispose();
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _hasError = true);
+      }
     }
   }
 
   void _onVideoChanged() {
-    if (mounted && _controller.value.hasError && !_hasError) {
+    if (mounted && _controllerCreated && _controller.value.hasError && !_hasError) {
       setState(() => _hasError = true);
     }
   }
 
   Future<void> _toggleSound() async {
+    if (!_controllerCreated) return;
     final nextMuted = !_isMuted;
     setState(() => _isMuted = nextMuted);
     try {
@@ -671,8 +709,14 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
 
   @override
   void dispose() {
-    _controller.removeListener(_onVideoChanged);
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.removeListener(_onVideoChanged);
+      controller.dispose();
+    }
     super.dispose();
   }
 

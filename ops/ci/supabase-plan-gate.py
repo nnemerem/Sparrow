@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Validate a structured Supabase dry-run against the reviewed migration set.
 
-The apply mode additionally requires an empty application/Auth/Storage data
-inventory, apart from the exact fixed monetization-catalog configuration rows.
+The apply mode additionally requires an empty application/Auth/Storage inventory,
+apart from the exact fixed monetization-catalog rows. Pending migrations may not
+overwrite a pre-existing Storage bucket configuration without separate review.
 No credential or application-row values are printed.
 """
 
@@ -130,13 +131,16 @@ def main() -> None:
         storage_rows = rows(args.storage_counts)
         if len(storage_rows) != 1:
             raise ValueError("Storage counts are incomplete.")
+        bucket_count = int(storage_rows[0]["bucket_count"])
         object_count = int(storage_rows[0]["object_count"])
         if object_count:
             blocking["storage.objects"] = object_count
+        if args.mode == "apply" and expected_pending and bucket_count:
+            blocking["storage.buckets"] = bucket_count
 
         if args.mode == "apply" and expected_pending and blocking:
             raise ValueError(
-                "Existing data requires explicit review before these data-moving migrations: "
+                "Existing data/Storage configuration requires explicit review before these data-moving migrations: "
                 + ", ".join(f"{key}={value}" for key, value in sorted(blocking.items()))
             )
 

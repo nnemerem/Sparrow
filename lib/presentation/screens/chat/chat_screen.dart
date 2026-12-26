@@ -4,13 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
 import 'package:sparrow/presentation/components/animated_typing_dots.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -467,40 +470,55 @@ class _ChatScreenState extends State<ChatScreen> {
     final currentUserId = SupabaseService().currentUser?.id;
     if (currentUserId == null || _isSending) return;
 
+    final uploaded = <UploadedMedia>[];
+    var messageCreated = false;
     try {
       final xfile = await _picker.pickImage(source: source);
       if (xfile == null) return;
 
       setState(() => _isSending = true);
-
+      final messageId = const Uuid().v4();
       final bytes = await xfile.readAsBytes();
-      final extension = xfile.name.contains('.') ? xfile.name.split('.').last.toLowerCase() : 'jpg';
-      final path = 'chat/$currentUserId/${DateTime.now().millisecondsSinceEpoch}.$extension';
-
-      final url = await SupabaseService().uploadFile(
-        bucket: SparrowConstants.bucketChirps,
-        path: path,
+      final image = await SupabaseService().uploadMedia(
+        bucket: SparrowConstants.bucketChat,
+        path: '$currentUserId/$messageId/${const Uuid().v4()}',
         bytes: bytes,
-        contentType: xfile.mimeType ?? 'image/jpeg',
       );
+      uploaded.add(image);
+      if (image.spec.kind != MediaUploadKind.image) {
+        throw const MediaValidationException('This upload requires an image.');
+      }
 
+      // The insert response is the commit boundary. If the timestamp update
+      // later fails, retain the message's media rather than deleting a
+      // referenced object after the message row already exists.
       await SupabaseService().client.from(SparrowConstants.tableMessages).insert({
+        'id': messageId,
         'conversation_id': widget.conversationId,
         'sender_id': currentUserId,
         'content': '',
-        'media_url': url,
+        'media_url': image.reference,
+        'media_type': 'image',
         'message_type': 'image',
         'created_at': DateTime.now().toIso8601String(),
       });
+      messageCreated = true;
 
       await SupabaseService().client
           .from(SparrowConstants.tableConversations)
           .update({'updated_at': DateTime.now().toIso8601String()})
           .eq('id', widget.conversationId);
     } catch (e) {
+      var message = messageCreated
+          ? 'Image message was sent, but the conversation timestamp was not updated: $e'
+          : 'Failed to send image: $e';
+      if (!messageCreated && uploaded.isNotEmpty) {
+        final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
+        if (cleanupError != null) message = '$message\n$cleanupError';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to send image'), backgroundColor: SparrowColors.error, behavior: SnackBarBehavior.floating),
+          SnackBar(content: Text(message), backgroundColor: SparrowColors.error, behavior: SnackBarBehavior.floating),
         );
       }
     } finally {
@@ -905,7 +923,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
-      child: CachedNetworkImage(
+      child: SparrowMediaImage(
         imageUrl: mediaUrl,
         fit: BoxFit.cover,
         width: 200,

@@ -1,8 +1,8 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/feed_pagination.dart';
@@ -357,7 +357,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           fit: StackFit.expand,
           children: [
             if (mediaUrl != null)
-              CachedNetworkImage(
+              SparrowMediaImage(
                 imageUrl: mediaUrl,
                 fit: BoxFit.cover,
                 placeholder: (context, url) => Container(

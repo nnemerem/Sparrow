@@ -296,22 +296,32 @@ jobs:
             --previous-history remote-history.csv \
             --mode apply
 
-          # This full public-schema/data backup runs only after the empty-data
-          # gate. Do not print or embed it in the app. Auth/Storage are untouched.
+          # These public/data and Storage configuration backups run only after
+          # the empty-data gate. Do not print or embed them in the app. The dump
+          # operation itself does not mutate Auth, public data, or Storage.
           supabase db dump \
             --remote="$SUPABASE_ID" --schema public --yes --agent=no \
             --file supabase-public-before.sql \
             > supabase-backup.log 2>&1
           test -s supabase-public-before.sql
           chmod 600 supabase-public-before.sql
+          supabase db dump \
+            --remote="$SUPABASE_ID" --schema storage --yes --agent=no \
+            --file supabase-storage-before.sql \
+            > supabase-storage-backup.log 2>&1
+          test -s supabase-storage-before.sql
+          chmod 600 supabase-storage-before.sql
           python3 ops/ci/supabase-cli-report.py supabase-backup.log notice 20
+          python3 ops/ci/supabase-cli-report.py supabase-storage-backup.log notice 20
 
       - name: Upload the recovery backup before migration apply
         if: ${{ inputs.apply_migrations == true }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: supabase-public-backup-${{ github.run_id }}
-          path: supabase-public-before.sql
+          path: |
+            supabase-public-before.sql
+            supabase-storage-before.sql
           if-no-files-found: error
           retention-days: 7
 
@@ -412,45 +422,29 @@ jobs:
             --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
             --mode review
 
-      - name: Report Storage bucket status (read-only)
+      - name: Report and gate Storage configuration
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
         run: |
           set -euo pipefail
-          supabase db query \
-            "SELECT id, public FROM storage.buckets WHERE id IN ('avatars', 'posts', 'reels', 'stories') ORDER BY id" \
-            --read-only \
-            --remote="$SUPABASE_ID" \
-            --agent=no \
-            --output csv > storage-status.csv 2> storage-error.log
-          python3 - <<'PY'
-          import csv
-          import os
+          args=()
+          if [ "$APPLY_MIGRATIONS" = "true" ]; then
+            args+=(--require-configured)
+          fi
+          python3 ops/ci/supabase-storage-report.py "${args[@]}"
 
-          expected = {'avatars', 'posts', 'reels', 'stories'}
-          with open('storage-status.csv', newline='') as handle:
-              rows = list(csv.DictReader(handle))
-          status = {row['id']: row['public'].strip().lower() == 'true' for row in rows}
-          missing = sorted(expected - status.keys())
-          private = sorted(bucket for bucket in expected & status.keys() if not status[bucket])
-          messages = []
-          if missing:
-              messages.append('Missing media buckets: ' + ', '.join(missing))
-          if private:
-              messages.append('Buckets not public: ' + ', '.join(private))
-          if messages:
-              warning = (
-                  '; '.join(messages)
-                  + '. The current app constructs public media URLs; uploads/playback can fail. '
-                  + 'Do not make private or close-friends media public without redesigning signed-url access.'
-              )
-              print('::warning::' + warning)
-              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-                  summary.write('\n> **Storage warning:** ' + warning + '\n')
-          else:
-              print('All four media buckets exist and retain public visibility.')
-          PY
+      - name: Verify hosted media authorization and cleanup
+        if: ${{ inputs.apply_migrations == true }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 ops/ci/supabase-hosted-media-test.py
 
       - name: Verify Auth and Data API with the public key
         env:
@@ -483,11 +477,15 @@ jobs:
                   '(`true` means apply; `false` means dry-run only).\n'
                   '- Target project and all credential values are intentionally hidden.\n'
                   '- The inventory queried schema/privilege metadata and exact COUNT(*) values only, never application row contents.\n'
-                  '- No seeds, custom roles, vault changes, Edge Functions, or raw SQL migrations were applied.\n'
+                  '- Migration apply used no seeds, custom roles, vault changes, Edge Functions, or raw SQL migration execution.\n'
               )
+              if os.environ['APPLY_MIGRATIONS'] == 'true' and os.environ['JOB_STATUS'] == 'success':
+                  summary.write(
+                      '- Hosted media acceptance used random temporary Auth/Data/Storage fixtures, exercised real HTTP APIs, and verified the original empty inventory was restored.\n'
+                  )
               if Path('supabase-backup-upload-verified').exists():
                   summary.write(
-                      '- The non-empty pre-apply public backup artifact uploaded successfully before the final recheck and mutation.\n'
+                      '- The non-empty pre-apply public/data and Storage configuration backup files uploaded successfully before the final recheck and mutation.\n'
                       f'- Backup artifact: `supabase-public-backup-{os.environ["GITHUB_RUN_ID"]}` (seven-day retention).\n'
                   )
               for filename in (
@@ -502,11 +500,16 @@ jobs:
                   'preapply-plan.log',
                   'finalapply-plan.log',
                   'supabase-backup.log',
+                  'supabase-storage-backup.log',
                   'supabase-apply.log',
                   'after-plan.log',
                   'migration-after.log',
                   'storage-status.csv',
-                  'storage-error.log',
+                  'storage-policies.csv',
+                  'storage-rls.csv',
+                  'storage-status-error.log',
+                  'storage-policies-error.log',
+                  'storage-rls-error.log',
                   'supabase-smoke.log',
               ):
                   path = Path(filename)

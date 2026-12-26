@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
 
 class CreateStoryScreen extends StatefulWidget {
   const CreateStoryScreen({super.key});
@@ -214,48 +216,43 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
 
     setState(() => _isPosting = true);
 
+    final uploaded = <UploadedMedia>[];
+    var parentCreated = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
-      if (currentUserId == null) return;
-
-      String? mediaUrl;
-      String? thumbnailUrl;
+      if (currentUserId == null) {
+        throw StateError('Sign in before sharing a story.');
+      }
+      final storyId = const Uuid().v4();
+      final expiresAt = DateTime.now().add(const Duration(hours: 24));
+      UploadedMedia? media;
 
       if (_selectedMedia != null) {
         final bytes = await _selectedMedia!.readAsBytes();
-        final extension = _selectedMedia!.path.split('.').last.toLowerCase();
-        final isVideo = ['mp4', 'mov', 'avi', 'mkv'].contains(extension);
-        final fileName = '${currentUserId}_story_${DateTime.now().millisecondsSinceEpoch}.${isVideo ? 'mp4' : 'jpg'}';
-
-        mediaUrl = await SupabaseService().uploadFile(
+        media = await SupabaseService().uploadMedia(
           bucket: SparrowConstants.bucketStories,
-          path: fileName,
+          path: '$currentUserId/$storyId/${const Uuid().v4()}',
           bytes: bytes,
-          contentType: isVideo ? 'video/mp4' : 'image/jpeg',
         );
-
-        if (!isVideo) {
-          thumbnailUrl = mediaUrl;
-        } else {
-          // Video stories: no thumbnail is generated yet; the UI falls back
-          // to the video URL.
-          thumbnailUrl = null;
-        }
+        uploaded.add(media);
       }
 
-      // Create story
+      // Do not turn a successful insert into a cleanup hazard by requiring a
+      // second read before marking the parent as created.
       await SupabaseService().client.from(SparrowConstants.tableStories).insert({
+        'id': storyId,
         'user_id': currentUserId,
-        'media_url': mediaUrl,
-        'thumbnail_url': thumbnailUrl,
-        'media_type': _isVideo ? 'video' : 'image',
+        'media_url': media?.reference,
+        'thumbnail_url': media?.spec.kind == MediaUploadKind.image ? media?.reference : null,
+        'media_type': media?.spec.typeName ?? (_isVideo ? 'video' : 'image'),
         'audience': _closeFriendsOnly ? 'close_friends' : 'everyone',
         'caption': _textContent,
         'background_color': _backgroundColor.value.toRadixString(16),
         'elements': _elements.map((e) => e.toJson()).toList(),
-        'expires_at': DateTime.now().add(const Duration(hours: 24)).toIso8601String(),
+        'expires_at': expiresAt.toIso8601String(),
         'created_at': DateTime.now().toIso8601String(),
       });
+      parentCreated = true;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -267,10 +264,17 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
         context.pop();
       }
     } catch (e) {
+      var message = parentCreated
+          ? 'Story was shared, but the screen closed with an error: $e'
+          : 'Failed to share story: $e';
+      if (!parentCreated && uploaded.isNotEmpty) {
+        final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
+        if (cleanupError != null) message = '$message\n$cleanupError';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to chirp story: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: SparrowColors.error,
             behavior: SnackBarBehavior.floating,
           ),

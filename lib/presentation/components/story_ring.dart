@@ -5,11 +5,13 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 import 'package:sparrow/presentation/screens/profile/story_viewers_screen.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/media_video_service.dart';
 
 class StoryRing extends StatelessWidget {
   final String username;
@@ -577,6 +579,7 @@ class _StoryViewerState extends State<StoryViewer>
                   final story = _flat[index];
                   final mediaUrl = story['media_url'] as String?;
                   final mediaType = story['media_type'] as String? ?? 'image';
+                  final expiresAt = DateTime.tryParse(story['expires_at']?.toString() ?? '');
 
                   return Stack(
                     children: [
@@ -584,6 +587,7 @@ class _StoryViewerState extends State<StoryViewer>
                         _VideoStoryPlayer(
                           key: ValueKey('story-video-${story['id']}-$mediaUrl'),
                           videoUrl: mediaUrl,
+                          notAfter: expiresAt,
                           isPaused: _isPaused || index != _flatIndex,
                           onReady: (d) => _onVideoReady(index, d),
                           onEnded: () => _onVideoEnded(index),
@@ -591,8 +595,9 @@ class _StoryViewerState extends State<StoryViewer>
                       else
                         Center(
                           child: mediaUrl != null
-                              ? CachedNetworkImage(
+                              ? SparrowMediaImage(
                                   imageUrl: mediaUrl,
+                                  notAfter: expiresAt,
                                   fit: BoxFit.contain,
                                   placeholder: (context, url) => Center(
                                     child: CircularProgressIndicator(
@@ -1321,6 +1326,7 @@ class _ProgressBar extends StatelessWidget {
 
 class _VideoStoryPlayer extends StatefulWidget {
   final String videoUrl;
+  final DateTime? notAfter;
   final bool isPaused;
   final void Function(Duration duration)? onReady;
   final VoidCallback? onEnded;
@@ -1328,6 +1334,7 @@ class _VideoStoryPlayer extends StatefulWidget {
   const _VideoStoryPlayer({
     super.key,
     required this.videoUrl,
+    this.notAfter,
     this.isPaused = false,
     this.onReady,
     this.onEnded,
@@ -1338,7 +1345,9 @@ class _VideoStoryPlayer extends StatefulWidget {
 }
 
 class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
-  late final VideoPlayerController _controller;
+  late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
   bool _hasError = false;
   bool _sentEnd = false;
@@ -1346,31 +1355,66 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl));
-    _controller.addListener(_onVideoTick);
     _initialize();
   }
 
   Future<void> _initialize() async {
+    final generation = ++_initializationGeneration;
+    _isInitialized = false;
+    _hasError = false;
+    _sentEnd = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      previous.removeListener(_onVideoTick);
+      await previous.dispose();
+    }
+    if (!mounted || generation != _initializationGeneration) return;
     try {
-      await _controller.initialize();
-      if (!mounted) return;
-      final duration = _controller.value.duration;
+      final controller = await MediaVideoService.createController(
+        widget.videoUrl,
+        notAfter: widget.notAfter,
+      );
+      if (!mounted || generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      controller.addListener(_onVideoTick);
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      final duration = controller.value.duration;
       setState(() => _isInitialized = true);
       widget.onReady?.call(duration);
       _play();
     } catch (_) {
-      if (mounted) setState(() => _hasError = true);
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        controller.removeListener(_onVideoTick);
+        await controller.dispose();
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _hasError = true);
+      }
     }
   }
 
   void _play() {
-    if (!mounted || !_isInitialized || widget.isPaused) return;
+    if (!mounted || !_controllerCreated || !_isInitialized || widget.isPaused) return;
+    final generation = _initializationGeneration;
     final value = _controller.value;
     if (value.duration.inMilliseconds > 0 && value.position >= value.duration) {
       _sentEnd = false;
       _controller.seekTo(Duration.zero).then((_) {
-        if (mounted && !widget.isPaused) _controller.play();
+        if (mounted &&
+            _controllerCreated &&
+            generation == _initializationGeneration &&
+            !widget.isPaused) {
+          _controller.play();
+        }
       });
     } else {
       _controller.play();
@@ -1378,7 +1422,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
   }
 
   void _onVideoTick() {
-    if (!mounted || !_isInitialized) return;
+    if (!mounted || !_controllerCreated || !_isInitialized) return;
     final value = _controller.value;
     if (value.hasError) {
       if (!_hasError) setState(() => _hasError = true);
@@ -1395,19 +1439,28 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
   @override
   void didUpdateWidget(covariant _VideoStoryPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isPaused != widget.isPaused) {
-      if (widget.isPaused) {
-        _controller.pause();
-      } else {
-        _play();
-      }
+    if (oldWidget.videoUrl != widget.videoUrl || oldWidget.notAfter != widget.notAfter) {
+      _initialize();
+      return;
+    }
+    if (!_controllerCreated || oldWidget.isPaused == widget.isPaused) return;
+    if (widget.isPaused) {
+      _controller.pause();
+    } else {
+      _play();
     }
   }
 
   @override
   void dispose() {
-    _controller.removeListener(_onVideoTick);
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.removeListener(_onVideoTick);
+      controller.dispose();
+    }
     super.dispose();
   }
 
