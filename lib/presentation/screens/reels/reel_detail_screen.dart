@@ -237,7 +237,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
         controller.value.isInitialized;
     if (wasPlaying) {
       try {
-        await controller!.pause();
+        await controller.pause();
       } catch (_) {
         // The report flow can still open if platform pause fails.
       }
@@ -259,7 +259,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
         _controllerCreated &&
         identical(_controller, controller)) {
       try {
-        await controller!.play();
+        await controller.play();
       } catch (_) {
         // Playback can be retried by the user if the platform player failed.
       }
