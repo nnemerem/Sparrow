@@ -227,8 +227,22 @@ def main() -> None:
         ref,
     )
     run_query(
-        "SELECT id, public FROM storage.buckets ORDER BY id",
+        "SELECT id, name, public, file_size_limit, allowed_mime_types "
+        "FROM storage.buckets ORDER BY id",
         f"{prefix}-storage-buckets",
+        ref,
+    )
+    run_query(
+        "SELECT policyname, cmd, roles FROM pg_policies "
+        "WHERE schemaname = 'storage' AND tablename = 'objects' ORDER BY policyname",
+        f"{prefix}-storage-policies",
+        ref,
+    )
+    run_query(
+        "SELECT c.relrowsecurity AS enabled FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'storage' AND c.relname = 'objects'",
+        f"{prefix}-storage-rls",
         ref,
     )
 
@@ -241,6 +255,13 @@ def main() -> None:
         raise SystemExit("::error::Storage count inventory was incomplete; apply is forbidden.")
     bucket_count = int(storage_rows[0]["bucket_count"])
     object_count = int(storage_rows[0]["object_count"])
+    bucket_rows = read_csv(Path(f"{prefix}-storage-buckets.csv"))
+    if len(bucket_rows) != bucket_count:
+        raise SystemExit("::error::Storage bucket inventory was incomplete; manual review is required.")
+    bucket_visibility = ", ".join(
+        f"{row['id']}={'public' if row['public'].strip().lower() == 'true' else 'private'}"
+        for row in bucket_rows
+    ) or "none"
 
     blocking = {
         relation: count
@@ -259,6 +280,7 @@ def main() -> None:
         f"Hosted public tables: {len(names)}; RLS enabled: {rls_enabled}/{len(names)}.",
         f"Hosted migration history rows: {len(history)}.",
         f"Auth users: {counts['auth.users']}; Storage buckets: {bucket_count}; Storage objects: {object_count}.",
+        "Storage bucket visibility: " + bucket_visibility,
         "Exact public/Auth counts: " + ", ".join(f"{relation}={counts[relation]}" for relation in relations),
         "Fixed configuration allowance: public.monetization_catalog must contain exactly 22 rows; it is not user content.",
         "Apply-blocking data: " + (", ".join(f"{key}={value}" for key, value in sorted(blocking.items())) if blocking else "none"),

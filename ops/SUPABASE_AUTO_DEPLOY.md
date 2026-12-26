@@ -65,14 +65,17 @@ the intended Sparrow target:
    (`true`)**, and run it. Account disposal and migration apply are independent
    authorizations; one never implies the other.
 3. The workflow re-reads history/statement hashes and exact table counts, compares
-   the structured dry-run with the reviewed allowlist, and stops on any data or
-   history drift. It then creates a non-empty public-schema/data backup and must
-   upload that artifact successfully **before** the apply step can start.
+   the structured dry-run with the reviewed allowlist, and stops on any data,
+   Storage-configuration, or history drift. It then creates non-empty public/data
+   and Storage backups and must upload that artifact successfully **before** the
+   apply step can start.
 4. After the upload, it repeats the history/count/plan gate. Only then does it run
    `supabase db push --skip-vault --remote="$SUPABASE_ID" --yes`. It reads history
-   again, re-audits RLS/grants, and performs the public Auth/Data API checks before
-   building. A completed hosted history also activates the exact reviewed
-   table/RLS/SELECT matrix in `ops/ci/reviewed-production-select-grants.json`.
+   again, re-audits RLS/grants and Storage, runs the hosted private-media
+   authorization/cleanup acceptance test, and performs the public Auth/Data API
+   checks before building. A completed hosted history also activates the exact
+   reviewed table/RLS/SELECT matrix in
+   `ops/ci/reviewed-production-select-grants.json`.
 
 Automatic pushes and pull requests **never** apply migrations. Pushes to `main`
 and `arena/*`, plus same-repository pull requests, can still produce an APK after
@@ -107,23 +110,37 @@ it is not an offline or completely side-effect-free operation.
 The reviewed state files are explicit audit evidence, not suggestions to replay
 SQL. `reviewed-initial-*` preserves the original 19-version/nine-file plan;
 `reviewed-partial-*` preserves the audited 25-version/three-file recovery plan.
-After the successful hosted repair, `reviewed-remote-baseline.txt` contains all
-28 applied versions and `reviewed-pending-migrations.txt` is empty. A future
-migration requires a newly reviewed baseline/pending allowlist and separate apply
-approval. Do not edit a migration whose hosted statement hash is already present.
+The last verified hosted baseline contains the 31 versions through
+`20261218000006`, established by run `51600672716`. Local review-candidate edits
+to `reviewed-remote-baseline.txt` and `reviewed-pending-migrations.txt` name only
+`20261218000007_private_media_storage.sql` as pending; they are deliberately not
+part of the source/CI checkpoint and are not hosted proof or apply approval.
+The media migration has not been hosted-applied. Before any hosted dry run or
+apply, intentionally review and separately commit the exact baseline/pending
+allowlist, then obtain separate apply approval. Do not edit a migration whose
+hosted statement hash is already present.
 
-## Storage and privacy are not silently “fixed”
+## Private Storage and signed media delivery
 
-The original schema leaves `avatars`, `posts`, `reels`, and `stories` bucket
-creation as manual work. The migration job makes a **read-only** bucket-status
-query and reports missing or non-public buckets. It does not create buckets or
-change their visibility.
+`20261218000007_private_media_storage.sql` is the local review candidate for
+five buckets: public `avatars` and private `posts`, `reels`, `stories`, and
+`chat`; it is not yet an approved or hosted-applied migration. New private rows store `supabase://` object references; the Flutter
+client resolves them with short-lived signed URLs and audience-aware Storage
+RLS. It does not construct public URLs for private media. Owner staging access
+is limited to unreferenced objects and does not bypass Story expiry or chat
+participation after publication.
 
-The current Flutter client constructs public media URLs. Public buckets bypass
-RLS for downloads, so making every bucket public would also expose private or
-close-friends media to anyone who obtains its URL. That requires a signed-url
-and audience-policy redesign; it is not solved by this build workflow. Media
-upload/playback and privacy therefore remain explicit device-test items.
+The migration workflow reports exact bucket visibility, size/MIME limits,
+Storage policies, RLS, and object counts before backup, again immediately before
+apply, and after migration. Apply mode requires the reviewed configuration after
+migration and runs the empty-project hosted media acceptance test; dry-run mode
+reports differences without applying them. Before apply it uploads both
+public/data and Storage configuration recovery dumps. Existing buckets/objects
+and any application/Auth data stop the data-moving apply gate for explicit
+review. Hosted cleanup uses exact-object Storage API deletes and reuses a
+pre-delete signed URL to verify that the old serving path is denied; it never
+deletes only `storage.objects` metadata. See `docs/MEDIA_PIPELINE.md` for authorization,
+cleanup, cache, and device-verification limits.
 
 ## Download and install the APK
 
@@ -213,14 +230,16 @@ workflow refuses to run unless all of these conditions hold:
 1. Hosted history/statement hashes match the current reviewed baseline or the
    complete local migration set.
 2. Exactly one Auth user exists; every public application table is empty except
-   the exact 22-row fixed catalog; Storage buckets and objects are both zero.
-3. Auth and public recovery dumps are non-empty and their artifact upload has
-   succeeded. The exact UUID and inventory are then read again; any drift stops
-   the run.
-4. A guarded transaction through the CLI database role deletes only that UUID
-   and verifies Auth users, identities, sessions, and refresh tokens are empty.
-   This is not a Studio/Management API endpoint and does not require a
-   service-role key in Flutter or Actions.
+   the exact 22-row fixed catalog; Storage objects are zero. Before the media
+   migration, buckets must also be zero. After `20261218000007`, the exact five
+   reviewed buckets, MIME/size limits, policies, and RLS must remain configured.
+3. Auth, public, and Storage recovery dumps are non-empty and their artifact
+   upload has succeeded. The exact UUID, inventory, and Storage configuration
+   hash are then read again; any drift stops the run.
+4. A guarded transaction through the CLI database role deletes only that UUID,
+   rechecks the applicable Storage state, and verifies Auth users, identities,
+   sessions, and refresh tokens are empty. This is not a Studio/Management API
+   endpoint and does not require a service-role key in Flutter or Actions.
 
 The hosted account has already been disposed, so the current zero-user state
 will intentionally fail the exactly-one-user guard. This workflow is **not** a

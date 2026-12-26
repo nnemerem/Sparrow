@@ -218,6 +218,7 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
 
     final uploaded = <UploadedMedia>[];
     var parentCreated = false;
+    var parentWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
       if (currentUserId == null) {
@@ -237,8 +238,9 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
         uploaded.add(media);
       }
 
-      // Do not turn a successful insert into a cleanup hazard by requiring a
-      // second read before marking the parent as created.
+      // Treat an attempted insert as a retention boundary because a network
+      // error does not prove that the server rolled back the parent row.
+      parentWriteAttempted = true;
       await SupabaseService().client.from(SparrowConstants.tableStories).insert({
         'id': storyId,
         'user_id': currentUserId,
@@ -267,7 +269,7 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
       var message = parentCreated
           ? 'Story was shared, but the screen closed with an error: $e'
           : 'Failed to share story: $e';
-      if (!parentCreated && uploaded.isNotEmpty) {
+      if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
       }

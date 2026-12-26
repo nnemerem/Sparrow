@@ -654,13 +654,13 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
       final previous = _controller;
       _controllerCreated = false;
       previous.removeListener(_onVideoChanged);
-      await previous.dispose();
+      await MediaVideoService.disposeController(previous);
     }
     if (!mounted || generation != _initializationGeneration) return;
     try {
       final controller = await MediaVideoService.createController(widget.videoUrl);
       if (!mounted || generation != _initializationGeneration) {
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
         return;
       }
       _controller = controller;
@@ -682,7 +682,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
         _controllerCreated = false;
         _isInitialized = false;
         controller.removeListener(_onVideoChanged);
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
       }
       if (mounted && generation == _initializationGeneration) {
         setState(() => _hasError = true);
@@ -697,13 +697,20 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
   }
 
   Future<void> _toggleSound() async {
-    if (!_controllerCreated) return;
+    if (!_controllerCreated || !_isInitialized) return;
+    final generation = _initializationGeneration;
+    final controller = _controller;
     final nextMuted = !_isMuted;
     setState(() => _isMuted = nextMuted);
     try {
-      await _controller.setVolume(nextMuted ? 0 : 1);
+      await controller.setVolume(nextMuted ? 0 : 1);
     } catch (_) {
-      if (mounted) setState(() => _isMuted = !nextMuted);
+      if (mounted &&
+          generation == _initializationGeneration &&
+          _controllerCreated &&
+          identical(_controller, controller)) {
+        setState(() => _isMuted = !nextMuted);
+      }
     }
   }
 
@@ -715,7 +722,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
       final controller = _controller;
       _controllerCreated = false;
       controller.removeListener(_onVideoChanged);
-      controller.dispose();
+      MediaVideoService.disposeController(controller);
     }
     super.dispose();
   }
@@ -730,7 +737,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
         ),
       );
     }
-    if (!_isInitialized) {
+    if (!_controllerCreated || !_isInitialized) {
       return Container(
         color: Colors.black,
         child: const Center(

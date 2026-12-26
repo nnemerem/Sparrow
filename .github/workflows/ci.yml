@@ -69,6 +69,7 @@ jobs:
           set -euo pipefail
           npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
           npm test --prefix supabase/tests
+          python3 -m unittest discover -s ops/ci/tests -p 'test_*.py' -v
 
       - name: Verify the committed lockfile after diagnostic analysis and tests
         run: |

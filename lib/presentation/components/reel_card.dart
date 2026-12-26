@@ -91,14 +91,14 @@ class _ReelCardState extends State<ReelCard> {
     if (_controllerCreated) {
       final previous = _controller;
       _controllerCreated = false;
-      await previous.dispose();
+      await MediaVideoService.disposeController(previous);
     }
     if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
 
     try {
       final controller = await MediaVideoService.createController(videoUrl);
       if (!mounted || generation != _initializationGeneration) {
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
         return;
       }
       _controller = controller;
@@ -128,7 +128,7 @@ class _ReelCardState extends State<ReelCard> {
         _isInitialized = false;
         _isPlaying = false;
         controller.removeListener(_reportHighCompletion);
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
       }
       if (mounted && generation == _initializationGeneration) {
         setState(() {
@@ -141,6 +141,7 @@ class _ReelCardState extends State<ReelCard> {
 
   void _reportHighCompletion() {
     if (_reportedHighCompletion ||
+        !_controllerCreated ||
         !widget.isCurrent ||
         !_isInitialized ||
         !_controller.value.isPlaying) {
@@ -156,7 +157,7 @@ class _ReelCardState extends State<ReelCard> {
   }
 
   void _togglePlayPause() {
-    if (!_isInitialized) return;
+    if (!_controllerCreated || !_isInitialized) return;
 
     setState(() {
       if (_isPlaying) {
@@ -172,7 +173,9 @@ class _ReelCardState extends State<ReelCard> {
   void _cyclePlaybackSpeed() {
     final nextSpeed = nextReelPlaybackSpeed(_playbackSpeed);
     setState(() => _playbackSpeed = nextSpeed);
-    if (_isInitialized) _controller.setPlaybackSpeed(nextSpeed);
+    if (_controllerCreated && _isInitialized) {
+      _controller.setPlaybackSpeed(nextSpeed);
+    }
   }
 
   Widget _buildPlaybackSpeedControl() {
@@ -207,7 +210,7 @@ class _ReelCardState extends State<ReelCard> {
       final controller = _controller;
       _controllerCreated = false;
       controller.removeListener(_reportHighCompletion);
-      controller.dispose();
+      MediaVideoService.disposeController(controller);
     }
     super.dispose();
   }
@@ -241,7 +244,7 @@ class _ReelCardState extends State<ReelCard> {
         fit: StackFit.expand,
         children: [
           // Video player
-          if (_isInitialized)
+          if (_controllerCreated && _isInitialized)
             Center(
               child: AspectRatio(
                 aspectRatio: _controller.value.aspectRatio,

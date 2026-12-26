@@ -215,7 +215,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     if (_controllerCreated) {
       final controller = _controller;
       _controllerCreated = false;
-      controller.dispose();
+      MediaVideoService.disposeController(controller);
     }
     super.dispose();
   }
@@ -230,8 +230,18 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   }
 
   Future<void> _openReport() async {
-    final wasPlaying = _controllerCreated && _isPlaying && _controller.value.isInitialized;
-    if (wasPlaying) await _controller.pause();
+    final generation = _initializationGeneration;
+    final controller = _controllerCreated ? _controller : null;
+    final wasPlaying = controller != null &&
+        _isPlaying &&
+        controller.value.isInitialized;
+    if (wasPlaying) {
+      try {
+        await controller!.pause();
+      } catch (_) {
+        // The report flow can still open if platform pause fails.
+      }
+    }
     if (!mounted) return;
 
     await Navigator.of(context, rootNavigator: true).push(
@@ -242,7 +252,18 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
         ),
       ),
     );
-    if (mounted && wasPlaying && _isPlaying) await _controller.play();
+    if (mounted &&
+        wasPlaying &&
+        _isPlaying &&
+        generation == _initializationGeneration &&
+        _controllerCreated &&
+        identical(_controller, controller)) {
+      try {
+        await controller!.play();
+      } catch (_) {
+        // Playback can be retried by the user if the platform player failed.
+      }
+    }
   }
 
   Future<void> _loadReel() async {
@@ -309,14 +330,14 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     if (_controllerCreated) {
       final previous = _controller;
       _controllerCreated = false;
-      await previous.dispose();
+      await MediaVideoService.disposeController(previous);
     }
     if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
 
     try {
       final controller = await MediaVideoService.createController(videoUrl);
       if (!mounted || generation != _initializationGeneration) {
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
         return;
       }
       _controller = controller;
@@ -338,7 +359,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
         _controllerCreated = false;
         _isInitialized = false;
         _isPlaying = false;
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
       }
       if (mounted && generation == _initializationGeneration) {
         setState(() {
@@ -654,7 +675,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   }
 
   void _togglePlayPause() {
-    if (!_isInitialized) return;
+    if (!_controllerCreated || !_isInitialized) return;
 
     setState(() {
       if (_isPlaying) {
@@ -670,7 +691,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   void _cyclePlaybackSpeed() {
     final nextSpeed = nextReelPlaybackSpeed(_playbackSpeed);
     setState(() => _playbackSpeed = nextSpeed);
-    if (_isInitialized) _controller.setPlaybackSpeed(nextSpeed);
+    if (_controllerCreated && _isInitialized) {
+      _controller.setPlaybackSpeed(nextSpeed);
+    }
   }
 
   Future<void> _addComment({String? parentId}) async {
@@ -894,7 +917,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           fit: StackFit.expand,
           children: [
             // Video player
-            if (_isInitialized)
+            if (_controllerCreated && _isInitialized)
               Center(
                 child: AspectRatio(
                   aspectRatio: _controller.value.aspectRatio,

@@ -5,9 +5,10 @@
 --   posts/reels/stories/chat: <owner-uuid>/<parent-row-uuid>/<object-uuid>
 --
 -- Uploads may be staged before their parent row is inserted. Owners can read
--- their own staged objects; every other user requires the saved parent row to
--- reference the exact object. Public avatars remain public; every other bucket
--- requires an authorized signed URL.
+-- their own unreferenced staged objects; once a parent references an object,
+-- the normal audience/expiry/participation checks apply even to its owner.
+-- Every other user requires the saved parent row to reference the exact object.
+-- Public avatars remain public; every other bucket requires an authorized signed URL.
 
 INSERT INTO storage.buckets
   (id, name, public, file_size_limit, allowed_mime_types)
@@ -151,6 +152,7 @@ DECLARE
   owner_uuid uuid;
   parent_uuid uuid;
   object_reference text;
+  reference_exists boolean;
 BEGIN
   IF p_storage_owner_id IS NULL OR p_object_name IS NULL THEN
     RETURN false;
@@ -174,6 +176,47 @@ BEGIN
     RETURN false;
   END IF;
   object_reference := 'supabase://' || p_bucket_id || '/' || p_object_name;
+
+  -- Determine whether this exact object is already attached to a parent row.
+  -- This security-definer lookup is deliberately internal: callers receive only
+  -- the final authorization boolean, not parent-row contents or existence.
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.posts post_row
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(post_row.media) = 'array'
+        THEN post_row.media ELSE '[]'::jsonb END
+    ) AS media_item(value)
+    WHERE post_row.id = parent_uuid
+      AND post_row.user_id = owner_uuid
+      AND media_item.value ->> 'url' = object_reference
+    UNION ALL
+    SELECT 1 FROM public.reels reel_row
+    WHERE reel_row.id = parent_uuid
+      AND reel_row.user_id = owner_uuid
+      AND object_reference IN (reel_row.video_url, reel_row.thumbnail_url)
+    UNION ALL
+    SELECT 1 FROM public.stories story_row
+    WHERE story_row.id = parent_uuid
+      AND story_row.user_id = owner_uuid
+      AND object_reference IN (story_row.media_url, story_row.thumbnail_url)
+    UNION ALL
+    SELECT 1 FROM public.messages message_row
+    WHERE message_row.id = parent_uuid
+      AND message_row.sender_id = owner_uuid
+      AND message_row.media_url = object_reference
+  ) INTO reference_exists;
+
+  -- Owners may read an unreferenced object while staging its upload. Once a
+  -- parent references it, the normal audience/expiry/participation checks below
+  -- are mandatory; in particular this does not bypass expired Stories or chat
+  -- removal. Other users and anonymous callers never receive this staging branch.
+  IF auth.uid() IS NOT NULL
+     AND p_storage_owner_id = auth.uid()::text
+     AND public.sparrow_valid_media_upload(p_bucket_id, p_object_name, auth.uid()::text)
+     AND NOT reference_exists THEN
+    RETURN true;
+  END IF;
 
   IF p_bucket_id = 'posts' THEN
     RETURN EXISTS (
@@ -262,6 +305,8 @@ USING (
   OR public.sparrow_can_read_media(bucket_id, name, owner_id)
 );
 
+-- The shared authorization function limits this policy to unreferenced staging
+-- objects or published objects that independently pass their normal checks.
 CREATE POLICY "Sparrow media owner staging read"
 ON storage.objects FOR SELECT
 TO authenticated
@@ -269,6 +314,7 @@ USING (
   auth.uid() IS NOT NULL
   AND owner_id = auth.uid()::text
   AND public.sparrow_valid_media_upload(bucket_id, name, auth.uid()::text)
+  AND public.sparrow_can_read_media(bucket_id, name, owner_id)
 );
 
 CREATE POLICY "Sparrow media owner upload"

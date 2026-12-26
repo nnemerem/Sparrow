@@ -52,7 +52,13 @@ def postgres_array(value: str) -> set[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--require-configured", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--require-configured", action="store_true")
+    mode.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Accept the reviewed pre-media zero-bucket state, or the exact configured state",
+    )
     args = parser.parse_args()
     ref = os.environ.get("SUPABASE_ID", "").strip()
     if not re.fullmatch(r"[a-z]{20}", ref) or not os.environ.get("SUPABASE_ACCESS_TOKEN", "").strip():
@@ -77,6 +83,14 @@ def main() -> None:
             "storage-rls",
             ref,
         )
+        object_rows = run_query(
+            "SELECT count(*) AS count FROM storage.objects",
+            "storage-objects",
+            ref,
+        )
+        if len(object_rows) != 1:
+            raise ValueError("Storage object count is incomplete")
+        object_count = int(object_rows[0]["count"])
         actual_buckets = {
             row["id"]: (
                 row["public"].strip().lower() == "true",
@@ -85,40 +99,55 @@ def main() -> None:
             )
             for row in buckets
         }
-        actual_policies = {
-            row["policyname"]: (row["cmd"], postgres_array(row["roles"]))
-            for row in policies
-        }
+        actual_policies = {}
+        for row in policies:
+            name = row["policyname"]
+            if name in actual_policies:
+                raise ValueError("Duplicate Storage policy in inventory")
+            actual_policies[name] = (row["cmd"], postgres_array(row["roles"]))
+        bucket_ids = [row["id"] for row in buckets]
+        if len(bucket_ids) != len(set(bucket_ids)):
+            raise ValueError("Duplicate Storage bucket in inventory")
         problems = []
-        if actual_buckets != EXPECTED_BUCKETS:
-            for name in sorted(set(EXPECTED_BUCKETS) | set(actual_buckets)):
-                if actual_buckets.get(name) != EXPECTED_BUCKETS.get(name):
-                    problems.append(f"bucket configuration differs: {name}")
-        if actual_policies != EXPECTED_POLICIES:
-            for name in sorted(set(EXPECTED_POLICIES) | set(actual_policies)):
-                if actual_policies.get(name) != EXPECTED_POLICIES.get(name):
-                    problems.append(f"policy configuration differs: {name}")
+        empty_pre_media = args.allow_empty and not actual_buckets and not actual_policies
+        if not empty_pre_media:
+            if actual_buckets != EXPECTED_BUCKETS:
+                for name in sorted(set(EXPECTED_BUCKETS) | set(actual_buckets)):
+                    if actual_buckets.get(name) != EXPECTED_BUCKETS.get(name):
+                        problems.append(f"bucket configuration differs: {name}")
+            if actual_policies != EXPECTED_POLICIES:
+                for name in sorted(set(EXPECTED_POLICIES) | set(actual_policies)):
+                    if actual_policies.get(name) != EXPECTED_POLICIES.get(name):
+                        problems.append(f"policy configuration differs: {name}")
+        # Both gated paths start from zero objects. The apply path must not let
+        # the acceptance test mistake pre-existing user objects for its fixtures;
+        # disposal must not delete an account whose media may still be referenced.
+        if (args.require_configured or args.allow_empty) and object_count:
+            problems.append(f"storage.objects contains {object_count} row(s)")
         if len(rls) != 1 or rls[0]["enabled"].strip().lower() != "true":
             problems.append("storage.objects RLS is not enabled")
 
         lines = [
-            f"Storage buckets: {len(actual_buckets)}; policies: {len(actual_policies)}; RLS enabled: "
+            f"Storage buckets: {len(actual_buckets)}; objects: {object_count}; policies: {len(actual_policies)}; RLS enabled: "
             f"{len(rls) == 1 and rls[0]['enabled'].strip().lower() == 'true'}.",
             "Bucket visibility: " + ", ".join(
                 f"{name}={'public' if values[0] else 'private'}" for name, values in sorted(actual_buckets.items())
             ),
         ]
+        gate = args.require_configured or args.allow_empty
         if problems:
             lines.extend("Configuration problem: " + problem for problem in problems)
+        elif empty_pre_media:
+            lines.append("Reviewed empty pre-media Storage state passed for disposal; no buckets or objects are present.")
         else:
             lines.append("Reviewed Storage bucket, MIME/size, policy, and RLS configuration passed.")
         for line in lines:
-            print(("::error::" if args.require_configured and problems else "::notice::") + line)
+            print(("::error::" if gate and problems else "::notice::") + line)
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a") as handle:
                 handle.write("\n### Hosted Storage configuration\n\n```text\n" + "\n".join(lines) + "\n```\n")
-        if args.require_configured and problems:
+        if gate and problems:
             raise SystemExit(1)
         if problems:
             print("::warning::Storage configuration is not yet applied or differs from review; see the lines above.")

@@ -9,6 +9,7 @@ resources. It never prints credentials, tokens, signed URLs, or response bodies.
 
 from __future__ import annotations
 
+import base64
 import csv
 from datetime import datetime, timedelta, timezone
 import io
@@ -19,6 +20,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -27,11 +29,17 @@ import uuid
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 EXPECTED_BUCKETS = {
-    "avatars": (True, 5242880),
-    "posts": (False, 52428800),
-    "reels": (False, 104857600),
-    "stories": (False, 52428800),
-    "chat": (False, 26214400),
+    "avatars": (True, 5242880, frozenset({"image/jpeg", "image/png", "image/webp"})),
+    "posts": (False, 52428800, frozenset({"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"})),
+    "reels": (False, 104857600, frozenset({"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"})),
+    "stories": (False, 52428800, frozenset({"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"})),
+    "chat": (False, 26214400, frozenset({"image/jpeg", "image/png", "image/webp", "video/mp4", "video/quicktime"})),
+}
+EXPECTED_POLICIES = {
+    "Sparrow media read": ("SELECT", frozenset({"anon", "authenticated"})),
+    "Sparrow media owner staging read": ("SELECT", frozenset({"authenticated"})),
+    "Sparrow media owner upload": ("INSERT", frozenset({"authenticated"})),
+    "Sparrow media owner delete": ("DELETE", frozenset({"authenticated"})),
 }
 JPEG = bytes((0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xFF, 0xD9))
 DENIED = {400, 401, 403, 404}
@@ -50,11 +58,22 @@ def uuid_list(values: list[str]) -> str:
     return ", ".join(literal(value) for value in values) or "NULL"
 
 
+def postgres_array(value: str) -> frozenset[str]:
+    stripped = value.strip()
+    if stripped in ("", "NULL"):
+        return frozenset()
+    require(stripped.startswith("{") and stripped.endswith("}"), "Invalid PostgreSQL array in Storage inventory")
+    inner = stripped[1:-1]
+    if not inner:
+        return frozenset()
+    return frozenset(item.strip().strip('"').replace('""', '"') for item in inner.split(","))
+
+
 class HostedMediaTest:
     def __init__(self) -> None:
         self.ref = os.environ.get("SUPABASE_ID", "").strip()
         self.url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-        self.anon_key = os.environ.get("SUPABASE_ANON_KEY", "")
+        self.anon_key = os.environ.get("SUPABASE_ANON_KEY", "").strip()
         self.access_token = os.environ.get("SUPABASE_ACCESS_TOKEN", "")
         require(re.fullmatch(r"[a-z]{20}", self.ref) is not None, "A valid SUPABASE_ID is required")
         parsed_url = urlsplit(self.url)
@@ -70,17 +89,41 @@ class HostedMediaTest:
             "SUPABASE_URL does not exactly match SUPABASE_ID",
         )
         require(self.anon_key and self.access_token, "Public and CLI credentials are required")
-        require(not self.anon_key.startswith("sb_secret_"), "A public anon/publishable key is required")
+        self._validate_public_key()
         self.run_token = secrets.token_hex(8)
         self.email_prefix = f"sparrow-media-{self.run_token}-"
         self.temp = tempfile.TemporaryDirectory(prefix="sparrow-hosted-media-")
         self.temp_path = Path(self.temp.name)
         self.users: dict[str, dict[str, str]] = {}
+        self.uploaded_objects: set[tuple[str, str, str]] = set()
         self.conversation_ids: list[str] = []
         self.baseline_counts: dict[str, int] = {}
-        self.baseline_buckets: dict[str, tuple[bool, int]] = {}
+        self.baseline_buckets: dict[str, tuple[bool, int, frozenset[str]]] = {}
         self.baseline_approved = False
         self.checks = 0
+
+    def _validate_public_key(self) -> None:
+        key = self.anon_key.strip()
+        require(key and key not in {"your-anon-key-here", "your-publishable-key-here"}, "A public anon/publishable key is required")
+        if key.startswith("sb_"):
+            require(key.startswith("sb_publishable_") and len(key) > len("sb_publishable_"), "Use only an sb_publishable_ key, never a secret key")
+            return
+        parts = key.split(".")
+        require(len(parts) == 3, "Use a legacy anon JWT or an sb_publishable_ key")
+        try:
+            payload = parts[1] + "=" * (-len(parts[1]) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload))
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            raise RuntimeError("The legacy Supabase key is not a valid JWT") from error
+        require(isinstance(claims, dict) and claims.get("role") == "anon", "The Supabase key must have the anon role")
+        require(claims.get("ref") in (None, self.ref), "The Supabase key and project ID do not match")
+        expiry = claims.get("exp")
+        if expiry is not None:
+            try:
+                expired = float(expiry) <= time.time()
+            except (TypeError, ValueError) as error:
+                raise RuntimeError("The Supabase key has an invalid expiry") from error
+            require(not expired, "The Supabase anon key is expired")
 
     def close(self) -> None:
         self.temp.cleanup()
@@ -203,15 +246,42 @@ class HostedMediaTest:
         )
         return {row["relation"]: int(row["row_count"]) for row in rows}
 
-    def bucket_configuration(self, stem: str) -> dict[str, tuple[bool, int]]:
+    def bucket_configuration(self, stem: str) -> dict[str, tuple[bool, int, frozenset[str]]]:
         buckets = self.query(
-            "SELECT id, public, file_size_limit FROM storage.buckets ORDER BY id",
+            "SELECT id, public, file_size_limit, allowed_mime_types FROM storage.buckets ORDER BY id",
             stem,
         )
-        return {
-            row["id"]: (row["public"].strip().lower() == "true", int(row["file_size_limit"]))
-            for row in buckets
-        }
+        actual = {}
+        for row in buckets:
+            require(row["id"] not in actual, "Duplicate Storage bucket in hosted baseline")
+            actual[row["id"]] = (
+                row["public"].strip().lower() == "true",
+                int(row["file_size_limit"]),
+                postgres_array(row["allowed_mime_types"]),
+            )
+        return actual
+
+    def validate_storage_authorization(self, stem: str) -> None:
+        rows = self.query(
+            "SELECT policyname, cmd, roles FROM pg_policies "
+            "WHERE schemaname = 'storage' AND tablename = 'objects' ORDER BY policyname",
+            f"{stem}-policies",
+        )
+        policies = {}
+        for row in rows:
+            require(row["policyname"] not in policies, "Duplicate Storage policy in hosted baseline")
+            policies[row["policyname"]] = (row["cmd"], postgres_array(row["roles"]))
+        require(policies == EXPECTED_POLICIES, "Hosted Storage policies differ from the reviewed set")
+        rls = self.query(
+            "SELECT c.relrowsecurity AS enabled FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'storage' AND c.relname = 'objects'",
+            f"{stem}-rls",
+        )
+        require(
+            len(rls) == 1 and rls[0]["enabled"].strip().lower() == "true",
+            "Hosted storage.objects RLS is not enabled",
+        )
 
     def validate_empty_baseline(self) -> None:
         counts = self.public_counts()
@@ -223,7 +293,8 @@ class HostedMediaTest:
             expected = 22 if relation == "public.monetization_catalog" else 0
             require(count == expected, f"Hosted media test refuses non-empty baseline: {relation}")
         actual_buckets = self.bucket_configuration("media-bucket-baseline")
-        require(actual_buckets == EXPECTED_BUCKETS, "Hosted bucket visibility/size configuration differs from the reviewed set")
+        require(actual_buckets == EXPECTED_BUCKETS, "Hosted bucket visibility/size/MIME configuration differs from the reviewed set")
+        self.validate_storage_authorization("media-storage-baseline")
         self.baseline_counts = {**counts, **auth, "storage.objects": objects}
         self.baseline_buckets = actual_buckets
         self.baseline_approved = True
@@ -290,7 +361,13 @@ class HostedMediaTest:
             user["token"] = token
 
     def upload(self, user: str | None, bucket: str, path: str, *, content: bytes = JPEG, mime: str = "image/jpeg", upsert: bool = False) -> tuple[int, bytes]:
+        require(bucket in EXPECTED_BUCKETS, "Unsafe Storage bucket fixture")
         token = self.users[user]["token"] if user else None
+        if user is not None and path.split("/", 1)[0] == self.users[user]["id"]:
+            # Track attempts, not only successful responses: a lost response can
+            # hide a committed upload. Cleanup verifies absence before skipping
+            # an attempted path that was correctly denied.
+            self.uploaded_objects.add((user, bucket, path))
         return self.http(
             "POST", f"/storage/v1/object/{bucket}/{quote(path, safe='/')}",
             token=token, bytes_body=content, content_type=mime,
@@ -304,7 +381,7 @@ class HostedMediaTest:
             token=token, json_body={"expiresIn": 60},
         )
 
-    def signed_download(self, user: str | None, bucket: str, path: str, context: str) -> None:
+    def signed_download(self, user: str | None, bucket: str, path: str, context: str) -> str:
         body = self.expect(self.sign(user, bucket, path), {200}, context)
         payload = self.json_body(body, context)
         signed_path = payload.get("signedURL") if isinstance(payload, dict) else None
@@ -313,6 +390,16 @@ class HostedMediaTest:
         status, downloaded = self.http("GET", full_url, absolute_url=True, public_without_auth=True)
         require(status == 200 and downloaded == JPEG, f"{context}: signed download failed validation")
         self.checks += 1
+        return full_url
+
+    def require_old_signed_url_denied(self, url: str, context: str) -> None:
+        # A metadata-only delete can leave backend bytes readable through an
+        # already-issued bearer URL. Reusing the exact pre-delete URL tests the
+        # Storage serving path rather than trusting storage.objects counts.
+        self.expect_denied(
+            self.http("GET", url, absolute_url=True, public_without_auth=True),
+            context,
+        )
 
     def create_row(self, user: str, table: str, payload: dict, context: str) -> None:
         body = self.expect(
@@ -327,10 +414,36 @@ class HostedMediaTest:
         require(isinstance(rows, list) and len(rows) == 1, f"{context}: parent row was not returned")
 
     def remove(self, user: str, bucket: str, path: str) -> tuple[int, bytes]:
+        require(bucket in EXPECTED_BUCKETS, "Unsafe Storage bucket fixture")
         return self.http(
             "DELETE", f"/storage/v1/object/{bucket}", token=self.users[user]["token"],
             json_body={"prefixes": [path]},
         )
+
+    def listed_object_names(self, user: str, bucket: str, prefix: str) -> set[str]:
+        body = self.expect(
+            self.http(
+                "POST", f"/storage/v1/object/list/{bucket}",
+                token=self.users[user]["token"],
+                json_body={"prefix": prefix, "limit": 100, "offset": 0},
+            ),
+            {200},
+            "Storage object listing",
+        )
+        payload = self.json_body(body, "Storage object listing")
+        require(isinstance(payload, list), "Storage object listing was not an array")
+        names = set()
+        for item in payload:
+            require(isinstance(item, dict) and isinstance(item.get("name"), str), "Storage listing returned an invalid object")
+            names.add(item["name"])
+        return names
+
+    def require_api_object_absent(self, user: str, bucket: str, path: str) -> None:
+        parent = path.rsplit("/", 1)[0] if "/" in path else ""
+        leaf = path.rsplit("/", 1)[-1]
+        names = self.listed_object_names(user, bucket, parent)
+        require(leaf not in names, "Storage API still lists an object after deletion")
+        self.expect_denied(self.sign(user, bucket, path), "Deleted object can still be signed")
 
     def object_count(self, bucket: str, path: str, stem: str) -> int:
         require(bucket in EXPECTED_BUCKETS, "Unsafe Storage bucket fixture")
@@ -341,6 +454,19 @@ class HostedMediaTest:
         )
         require(len(rows) == 1, f"Storage object count failed: {stem}")
         return int(rows[0]["count"])
+
+    def discover_uploaded_objects(self, pattern: str) -> None:
+        rows = self.query(
+            "SELECT bucket_id, name, owner_id FROM storage.objects "
+            f"WHERE owner_id IN (SELECT id::text FROM auth.users WHERE email LIKE {pattern})",
+            "media-discover-cleanup-objects",
+        )
+        labels = {user["id"]: label for label, user in self.users.items()}
+        for row in rows:
+            bucket, path, owner_id = row["bucket_id"], row["name"], row["owner_id"]
+            require(bucket in EXPECTED_BUCKETS and owner_id in labels, "Unexpected temporary Storage object owner/bucket")
+            require(path.split("/", 1)[0] == owner_id, "Temporary Storage object escaped its owner folder")
+            self.uploaded_objects.add((labels[owner_id], bucket, path))
 
     def run_checks(self) -> None:
         owner = self.users["owner"]["id"]
@@ -482,32 +608,88 @@ class HostedMediaTest:
         self.expect(self.remove("other", "posts", staging_path), {200} | DENIED, "Other-user delete response")
         require(self.object_count("posts", staging_path, "media-other-delete-count") == 1, "Other-user delete removed an owner object")
         self.checks += 1
-        self.signed_download("owner", "posts", staging_path, "Object after other-user delete")
+        old_signed_url = self.signed_download("owner", "posts", staging_path, "Object after other-user delete")
         remove_body = self.expect(self.remove("owner", "posts", staging_path), {200}, "Owner delete response")
         removed = self.json_body(remove_body, "Owner delete response")
         require(isinstance(removed, list) and len(removed) == 1, "Owner delete did not return the removed object")
         self.checks += 1
         require(self.object_count("posts", staging_path, "media-owner-delete-count") == 0, "Owner object still exists after deletion")
         self.checks += 1
-        self.expect_denied(self.sign("owner", "posts", staging_path), "Owner-deleted object read")
+        self.require_api_object_absent("owner", "posts", staging_path)
+        self.require_old_signed_url_denied(old_signed_url, "Pre-delete signed URL after owner deletion")
+        self.uploaded_objects.discard(("owner", "posts", staging_path))
 
     def cleanup(self) -> None:
         if not self.baseline_approved:
             return
         pattern = literal(self.email_prefix + "%")
+        self.discover_uploaded_objects(pattern)
+        temporary_ids = f"(SELECT id FROM auth.users WHERE email LIKE {pattern})"
         conversations = uuid_list(self.conversation_ids)
+        # Remove application references first. This makes every remaining object
+        # an owner-readable staging object, including previously expired Stories
+        # and chat media whose participant was removed during a negative test.
         self.execute(
-            "DELETE FROM storage.objects WHERE owner_id IN "
-            f"(SELECT id::text FROM auth.users WHERE email LIKE {pattern});\n"
-            f"DELETE FROM public.conversations WHERE id IN ({conversations});\n"
+            f"DELETE FROM public.posts WHERE user_id IN {temporary_ids};\n"
+            f"DELETE FROM public.reels WHERE user_id IN {temporary_ids};\n"
+            f"DELETE FROM public.stories WHERE user_id IN {temporary_ids};\n"
+            f"DELETE FROM public.conversations WHERE id IN ({conversations});",
+            "media-remove-parent-references",
+        )
+
+        cleanup_errors: list[RuntimeError] = []
+        for user, bucket, path in sorted(self.uploaded_objects):
+            try:
+                require(user in self.users and "token" in self.users[user], "Storage cleanup has no temporary user token")
+                count = self.object_count(bucket, path, "media-cleanup-before-count")
+                if count == 0:
+                    # Expected-denied and already-removed attempts need no delete.
+                    # Verify both the API and signing path before skipping them.
+                    self.require_api_object_absent(user, bucket, path)
+                    continue
+                require(count == 1, "Duplicate exact Storage object metadata")
+                # Prove the exact bytes are retrievable immediately before the
+                # delete, then require an exact-name delete response and denied
+                # signing/listing afterward. Never delete storage.objects directly.
+                old_signed_url = self.signed_download(user, bucket, path, "Storage cleanup pre-delete read")
+                body = self.expect(self.remove(user, bucket, path), {200}, "Storage API cleanup delete")
+                removed = self.json_body(body, "Storage API cleanup delete")
+                require(
+                    isinstance(removed, list)
+                    and any(isinstance(item, dict) and item.get("name") == path for item in removed),
+                    "Storage API did not confirm deletion of the exact object",
+                )
+                self.require_api_object_absent(user, bucket, path)
+                self.require_old_signed_url_denied(old_signed_url, "Pre-delete signed URL after Storage cleanup")
+                require(self.object_count(bucket, path, "media-cleanup-object-count") == 0, "Storage metadata remains after API deletion")
+            except RuntimeError as error:
+                cleanup_errors.append(error)
+        if cleanup_errors:
+            # Keep the temporary Auth identities so an operator can still
+            # authorize and remove any surviving objects. Do not strand bytes by
+            # deleting their owners after a failed Storage API cleanup.
+            raise RuntimeError("Hosted Storage cleanup was incomplete; temporary identities were retained for manual review") from cleanup_errors[0]
+
+        remaining_objects = self.query(
+            "SELECT count(*) AS count FROM storage.objects "
+            f"WHERE owner_id IN (SELECT id::text FROM auth.users WHERE email LIKE {pattern})",
+            "media-temporary-objects-cleaned",
+        )
+        require(
+            len(remaining_objects) == 1 and int(remaining_objects[0]["count"]) == 0,
+            "Temporary Storage metadata remains; Auth identities were retained",
+        )
+        self.validate_storage_authorization("media-storage-before-auth-cleanup")
+        self.execute(
             f"DELETE FROM auth.users WHERE email LIKE {pattern};",
-            "media-cleanup",
+            "media-cleanup-auth",
         )
         counts = self.public_counts()
         counts.update(self.auth_counts("media-auth-cleaned"))
         counts["storage.objects"] = int(self.query("SELECT count(*) AS count FROM storage.objects", "media-objects-cleaned")[0]["count"])
         require(counts == self.baseline_counts, "Post-test inventory differs from the approved empty baseline; manual review required")
         require(self.bucket_configuration("media-buckets-cleaned") == self.baseline_buckets, "Storage bucket configuration changed during the media test")
+        self.validate_storage_authorization("media-storage-cleaned")
         remaining = self.query(
             f"SELECT count(*) AS count FROM auth.users WHERE email LIKE {pattern}",
             "media-temporary-users-cleaned",

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/services/media_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -196,6 +198,31 @@ void main() {
           notAfter: now.subtract(const Duration(seconds: 1)),
         ),
         throwsStateError,
+      );
+      expect(calls, 2);
+    });
+
+    test('clearing during signing rejects and does not cache the stale result', () async {
+      final pendingSigner = Completer<String>();
+      var calls = 0;
+      final service = MediaService.withDependencies(
+        currentUserId: () => owner,
+        fetcher: (bucket, path, expiresIn) {
+          calls++;
+          if (calls == 1) return pendingSigner.future;
+          return Future.value('https://example.supabase.co/signed/new');
+        },
+      );
+
+      final pending = service.resolveUrl(postReference);
+      await Future<void>.delayed(Duration.zero);
+      service.clearCache();
+      pendingSigner.complete('https://example.supabase.co/signed/stale');
+      await expectLater(pending, throwsStateError);
+
+      expect(
+        await service.resolveUrl(postReference),
+        'https://example.supabase.co/signed/new',
       );
       expect(calls, 2);
     });

@@ -138,8 +138,13 @@ class SupabaseService {
 
   // Sign out
   Future<void> signOut() async {
-    await auth.signOut();
-    MediaService().clearCache();
+    try {
+      await auth.signOut();
+    } finally {
+      // A failed network sign-out must not leave signed bearer URLs cached for
+      // the next local user or an unauthenticated screen.
+      MediaService().clearCache();
+    }
   }
 
   // Reset password
@@ -356,6 +361,12 @@ class SupabaseService {
       ownerId: ownerId,
     );
     final spec = inspectMediaUpload(bucket: bucket, bytes: bytes);
+    // Construct the reference before the network mutation. A client-side
+    // reference error must not happen after Storage has accepted the object.
+    final reference = MediaService.getMediaReference(
+      bucket: bucket,
+      path: path,
+    );
 
     await client.storage.from(bucket).uploadBinary(
       path,
@@ -364,10 +375,6 @@ class SupabaseService {
         contentType: spec.mimeType,
         upsert: false,
       ),
-    );
-    final reference = MediaService.getMediaReference(
-      bucket: bucket,
-      path: path,
     );
     return UploadedMedia(
       bucket: bucket,

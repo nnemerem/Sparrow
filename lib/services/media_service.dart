@@ -48,6 +48,7 @@ class MediaService {
   final String? Function()? _userIdOverride;
   final DateTime Function()? _clock;
   final Map<String, _SignedUrlCacheEntry> _cache = {};
+  int _cacheGeneration = 0;
 
   factory MediaService() => _instance;
   MediaService._internal()
@@ -247,7 +248,11 @@ class MediaService {
     }
 
     final fetcher = _fetcher ?? _fetchSignedUrl;
+    final generation = _cacheGeneration;
     final signedUrl = await fetcher(reference.bucket, reference.path, ttl);
+    if (generation != _cacheGeneration) {
+      throw StateError('Media authorization changed while signing; retry the request.');
+    }
     final parsed = Uri.tryParse(signedUrl);
     if (parsed == null ||
         parsed.scheme != 'https' ||
@@ -274,7 +279,10 @@ class MediaService {
     throw StateError('Supabase must be initialized before signing media URLs.');
   }
 
-  void clearCache() => _cache.clear();
+  void clearCache() {
+    _cacheGeneration++;
+    _cache.clear();
+  }
 }
 
 class _SignedUrlCacheEntry {

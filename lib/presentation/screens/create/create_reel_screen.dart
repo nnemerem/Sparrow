@@ -174,6 +174,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
 
     final uploaded = <UploadedMedia>[];
     var parentCreated = false;
+    var parentWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
       if (currentUserId == null) {
@@ -207,8 +208,9 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       }
 
       if (mounted) setState(() => _uploadStage = 'Publishing reel…');
-      // Treat the insert response as the commit boundary; a later SELECT must
-      // never cause cleanup of media referenced by an already-created reel.
+      // A lost response can hide a committed insert. Do not delete possibly
+      // referenced media after the write has been attempted.
+      parentWriteAttempted = true;
       await SupabaseService().client.from(SparrowConstants.tableReels).insert({
         'id': reelId,
         'user_id': currentUserId,
@@ -238,7 +240,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       var message = parentCreated
           ? 'Reel was shared, but the screen closed with an error: $e'
           : 'Failed to share reel: $e';
-      if (!parentCreated && uploaded.isNotEmpty) {
+      if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
       }

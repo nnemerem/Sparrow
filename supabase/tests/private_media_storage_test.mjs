@@ -248,16 +248,27 @@ try {
   assert.equal(await canRead(null, true, 'chat', messagePath), false, 'chat media is never anonymous');
 
   const stagingPath = `${owner}/${id('30')}/${id('31')}`;
+  assert.equal(await canRead(owner, false, 'posts', stagingPath), true, 'an owner can authorize an unreferenced staging object');
+  assert.equal(await canRead(other, false, 'posts', stagingPath), false, 'another user cannot use the owner staging branch');
   await insertObject(owner, false, 'posts', stagingPath);
+  assert.equal((await as(owner, false, `SELECT name FROM storage.objects WHERE bucket_id = 'posts' AND name = '${stagingPath}'`)).length, 1, 'the owner staging RLS policy permits the staged read');
+  assert.equal((await as(other, false, `SELECT name FROM storage.objects WHERE bucket_id = 'posts' AND name = '${stagingPath}'`)).length, 0, 'the owner staging RLS policy does not leak to another user');
   await insertObject(owner, false, 'avatars', `${owner}/${avatarObjectId}`);
   await assert.rejects(insertObject(owner, false, 'posts', `${other}/${id('30')}/${id('31')}`), /row-level security/);
   await assert.rejects(insertObject(owner, false, 'posts', 'not-a-valid-path'), /row-level security/);
   await assert.rejects(insertObject(null, true, 'posts', postPath, owner), /row-level security|permission denied/);
   await assert.rejects(insertObject(other, false, 'posts', postPath, owner), /row-level security/);
 
-  await admin(`INSERT INTO storage.objects(bucket_id, name, owner_id) VALUES ('posts', '${postPath}', '${owner}')`);
+  await admin(`INSERT INTO storage.objects(bucket_id, name, owner_id) VALUES
+    ('posts', '${postPath}', '${owner}'),
+    ('stories', '${expiredStoryPath}', '${owner}'),
+    ('chat', '${messagePath}', '${owner}')`);
+  assert.equal((await as(owner, false, `SELECT name FROM storage.objects WHERE bucket_id = 'stories' AND name = '${expiredStoryPath}'`)).length, 0, 'owner staging RLS does not bypass Story expiry');
   assert.equal((await as(other, false, `SELECT name FROM storage.objects WHERE bucket_id = 'posts' AND name = '${postPath}'`)).length, 1);
   assert.equal((await as(null, true, `SELECT name FROM storage.objects WHERE bucket_id = 'posts' AND name = '${postPath}'`)).length, 1);
+  await admin(`DELETE FROM public.conversation_participants WHERE conversation_id = '${conversationId}' AND user_id = '${owner}'`);
+  assert.equal(await canRead(owner, false, 'chat', messagePath), false, 'a removed sender cannot use staging access for published chat media');
+  assert.equal((await as(owner, false, `SELECT name FROM storage.objects WHERE bucket_id = 'chat' AND name = '${messagePath}'`)).length, 0, 'owner staging RLS does not bypass chat participation');
   await as(other, false, `UPDATE storage.objects SET owner_id = '${other}' WHERE bucket_id = 'posts' AND name = '${postPath}'`);
   assert.equal((await admin(`SELECT owner_id FROM storage.objects WHERE bucket_id = 'posts' AND name = '${postPath}'`))[0].owner_id, owner, 'no UPDATE policy leaves ownership unchanged');
   await as(owner, false, `UPDATE storage.objects SET owner_id = '${other}' WHERE bucket_id = 'posts' AND name = '${stagingPath}'`);

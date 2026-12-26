@@ -210,6 +210,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     UploadedMedia? uploadedAvatar;
     var profileUpdated = false;
+    var profileWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
       if (currentUserId == null) {
@@ -230,6 +231,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         newAvatarUrl = uploadedAvatar.reference;
       }
 
+      // An update response can be lost after the new avatar reference commits.
+      // Never clean up the new object once this write has been attempted.
+      profileWriteAttempted = true;
       await SupabaseService().updateProfile(
         userId: currentUserId,
         username: _usernameController.text.trim(),
@@ -267,7 +271,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           ? 'Profile was updated, but previous-avatar cleanup needs attention: $e'
           : 'Failed to update profile: $e';
       final newAvatar = uploadedAvatar;
-      if (!profileUpdated && newAvatar != null) {
+      if (!profileWriteAttempted && newAvatar != null) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia([newAvatar]);
         if (cleanupError != null) message = '$message\n$cleanupError';
       }

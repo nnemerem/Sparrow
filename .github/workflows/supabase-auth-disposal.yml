@@ -72,6 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ops/ci/supabase-hosted-audit.py --prefix disposal
+          python3 ops/ci/supabase-storage-report.py --allow-empty
           node --no-warnings --experimental-transform-types \
             ops/ci/supabase-history-hashes.mjs \
             disposal-history.csv supabase/migrations disposal-history-hash-report.json
@@ -99,11 +100,20 @@ jobs:
             echo '::error::Public recovery backup failed; deletion will not run. Details remain runner-local.'
             exit "$status"
           fi
+          status=0
+          supabase db dump \
+            --remote="$SUPABASE_ID" --schema storage --yes --agent=no \
+            --file supabase-storage-before.sql > supabase-storage-backup.log 2>&1 || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo '::error::Storage recovery backup failed; deletion will not run. Details remain runner-local.'
+            exit "$status"
+          fi
           test -s supabase-auth-before.sql
           test -s supabase-public-before.sql
+          test -s supabase-storage-before.sql
           test -s disposal-target.json
-          chmod 600 supabase-auth-before.sql supabase-public-before.sql disposal-target.json
-          echo 'Recovery backups were created; their contents and the account identifier were not printed.'
+          chmod 600 supabase-auth-before.sql supabase-public-before.sql supabase-storage-before.sql disposal-target.json
+          echo 'Auth, public, and Storage recovery backups were created; their contents and the account identifier were not printed.'
 
       - name: Upload recovery backup before deletion
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -112,6 +122,7 @@ jobs:
           path: |
             supabase-auth-before.sql
             supabase-public-before.sql
+            supabase-storage-before.sql
             disposal-target.json
           if-no-files-found: error
           retention-days: 1
@@ -123,6 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ops/ci/supabase-hosted-audit.py --prefix confirm
+          python3 ops/ci/supabase-storage-report.py --allow-empty
           node --no-warnings --experimental-transform-types \
             ops/ci/supabase-history-hashes.mjs \
             confirm-history.csv supabase/migrations confirm-history-hash-report.json
@@ -133,6 +145,7 @@ jobs:
           SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
         run: |
           set -euo pipefail
+          python3 ops/ci/supabase-storage-report.py --allow-empty
           python3 ops/ci/supabase-auth-disposal.py delete --prefix confirm
           test ! -e disposal-delete.sql
 
@@ -143,6 +156,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ops/ci/supabase-hosted-audit.py --prefix after-disposal
+          python3 ops/ci/supabase-storage-report.py --allow-empty
           node --no-warnings --experimental-transform-types \
             ops/ci/supabase-history-hashes.mjs \
             after-disposal-history.csv supabase/migrations after-disposal-history-hash-report.json
@@ -155,9 +169,9 @@ jobs:
             echo '## Auth account disposal'
             echo '- Exactly one reviewed Auth account was disposed; the Supabase project was retained.'
             echo '- Auth users, identities, sessions, and refresh tokens verified empty.'
-            echo '- Public application tables remain empty except the 22 fixed catalog rows; Storage remains empty.'
+            echo '- Public application tables remain empty except the 22 fixed catalog rows; Storage objects remain empty and the reviewed bucket/policy/RLS configuration is retained.'
             echo '- Reviewed migration history and applied statement hashes are unchanged.'
             echo '- No migrations were applied and no APK was built by this workflow.'
-            echo '- A recovery backup was uploaded before deletion as `supabase-account-disposal-backup-${{ github.run_id }}` with one-day retention. It contains sensitive Auth data; store it securely if needed and delete it when recovery is no longer required.'
+            echo '- An Auth/public/Storage recovery backup was uploaded before deletion as `supabase-account-disposal-backup-${{ github.run_id }}` with one-day retention. It contains sensitive Auth data; store it securely if needed and delete it when recovery is no longer required.'
             echo '- Already-issued stateless access JWTs cannot be retroactively invalidated and remain usable until their expiry; deleted accounts cannot refresh sessions.'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -12,5 +12,14 @@ The tests use PGlite (PostgreSQL compiled to WebAssembly) with non-superuser rol
 - `owner_story_analytics_test.mjs` executes the previous Stories policy, story-view/reaction policies, and `20261218000004_owner_story_analytics.sql`. It checks owner history and non-owner/anonymous RLS boundaries.
 - `conversation_write_api_test.mjs` executes `20261218000005_conversation_write_api.sql`. It checks direct-conversation reuse, atomic group creation/rollback, invalid and anonymous calls, function volatility/search paths, and execute privileges.
 - `for_you_pagination_test.mjs` executes `20261218000006_deterministic_feed_pagination.sql`. It pages through equal-timestamp/equal-score posts, checks deterministic gapless pages in that static fixture, and verifies the supporting indexes, function attributes, and execute privileges.
+- `private_media_storage_test.mjs` executes `20261218000007_private_media_storage.sql`. It checks private bucket configuration, exact parent references, owner staging, actual Storage RLS reads, private-account/block boundaries, Story expiry and Close Friends, chat participation/removal, immutable updates, deletion, and function privileges.
 
-Small fixtures replace unrelated schema/helpers so each test stays focused. They do **not** prove the complete migration history, hosted Supabase grants/RLS, PostgREST behavior, Storage policies, concurrency on a hosted instance, or device behavior. Those still require the reviewed hosted dry run and authenticated integration checks.
+Small fixtures replace unrelated schema/helpers so each test stays focused. They do **not** prove the complete migration history, hosted Supabase grants/RLS, PostgREST behavior, hosted Storage HTTP behavior, concurrency on a hosted instance, or device behavior. Those still require the reviewed hosted dry run, the empty-project `ops/ci/supabase-hosted-media-test.py` acceptance test after an authorized apply, and authenticated/device integration checks. A local PGlite pass is not hosted proof.
+
+The dependency-free operations gate tests cover public-key validation, Storage configuration/drift gates, disposal inventory hashes, and hosted-cleanup failure handling:
+
+```bash
+python3 -m unittest discover -s ops/ci/tests -p 'test_*.py' -v
+```
+
+These use local fixtures and mocks. They do not execute the hosted acceptance test or prove Storage backend behavior.

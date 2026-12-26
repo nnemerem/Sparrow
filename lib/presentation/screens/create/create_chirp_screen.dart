@@ -370,6 +370,7 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
 
     final uploaded = <UploadedMedia>[];
     var parentCreated = false;
+    var parentWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
       if (currentUserId == null) {
@@ -396,9 +397,10 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
         if (mounted) setState(() => _uploadProgress = (i + 1) / _selectedFiles.length);
       }
 
-      // A successful insert is the parent-write boundary. Do not follow it
-      // with a SELECT whose failure could make cleanup delete a referenced
-      // object after the row was already committed.
+      // Once the write is attempted, an error can be ambiguous: the server may
+      // have committed before a response was lost. Retain media in that case;
+      // cleanup is safe only for failures before this boundary.
+      parentWriteAttempted = true;
       await SupabaseService().client.from(SparrowConstants.tableChirps).insert({
         'id': postId,
         'user_id': currentUserId,
@@ -430,7 +432,7 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
       var message = parentCreated
           ? 'Chirp was shared, but local draft cleanup needs attention: $e'
           : 'Failed to chirp: $e';
-      if (!parentCreated && uploaded.isNotEmpty) {
+      if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
       }

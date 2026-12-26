@@ -2232,13 +2232,13 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
     if (_controllerCreated) {
       final previous = _controller;
       _controllerCreated = false;
-      await previous.dispose();
+      await MediaVideoService.disposeController(previous);
     }
     if (!mounted || generation != _initializationGeneration) return;
     try {
       final controller = await MediaVideoService.createController(widget.videoUrl);
       if (!mounted || generation != _initializationGeneration) {
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
         return;
       }
       _controller = controller;
@@ -2256,7 +2256,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
         final controller = _controller;
         _controllerCreated = false;
         _isInitialized = false;
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
       }
       if (mounted && generation == _initializationGeneration) {
         setState(() => _hasError = true);
@@ -2271,7 +2271,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
     if (_controllerCreated) {
       final controller = _controller;
       _controllerCreated = false;
-      controller.dispose();
+      MediaVideoService.disposeController(controller);
     }
     super.dispose();
   }
@@ -2285,7 +2285,7 @@ class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
         child: const Center(child: Icon(Icons.videocam_off_outlined)),
       );
     }
-    if (!_isInitialized) {
+    if (!_controllerCreated || !_isInitialized) {
       return Container(
         color: SparrowColors.surfaceVariant,
         height: MediaQuery.of(context).size.width,

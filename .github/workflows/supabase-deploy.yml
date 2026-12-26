@@ -295,6 +295,7 @@ jobs:
             --previous-plan supabase-dry-run.json \
             --previous-history remote-history.csv \
             --mode apply
+          python3 ops/ci/supabase-storage-report.py --allow-empty
 
           # These public/data and Storage configuration backups run only after
           # the empty-data gate. Do not print or embed them in the app. The dump
@@ -362,6 +363,7 @@ jobs:
             --previous-plan supabase-dry-run.json \
             --previous-history remote-history.csv \
             --mode apply
+          python3 ops/ci/supabase-storage-report.py --allow-empty
 
           status=0
           supabase db push \
@@ -481,7 +483,7 @@ jobs:
               )
               if os.environ['APPLY_MIGRATIONS'] == 'true' and os.environ['JOB_STATUS'] == 'success':
                   summary.write(
-                      '- Hosted media acceptance used random temporary Auth/Data/Storage fixtures, exercised real HTTP APIs, and verified the original empty inventory was restored.\n'
+                      '- Hosted media acceptance used random temporary Auth/Data/Storage fixtures and real HTTP APIs. Exact-object API deletion, absent listings/metadata, and denial of each pre-delete signed URL were checked before the original empty inventory was restored; this is not direct physical-disk inspection.\n'
                   )
               if Path('supabase-backup-upload-verified').exists():
                   summary.write(
@@ -507,9 +509,11 @@ jobs:
                   'storage-status.csv',
                   'storage-policies.csv',
                   'storage-rls.csv',
+                  'storage-objects.csv',
                   'storage-status-error.log',
                   'storage-policies-error.log',
                   'storage-rls-error.log',
+                  'storage-objects-error.log',
                   'supabase-smoke.log',
               ):
                   path = Path(filename)

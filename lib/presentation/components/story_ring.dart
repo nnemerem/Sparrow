@@ -1367,7 +1367,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
       final previous = _controller;
       _controllerCreated = false;
       previous.removeListener(_onVideoTick);
-      await previous.dispose();
+      await MediaVideoService.disposeController(previous);
     }
     if (!mounted || generation != _initializationGeneration) return;
     try {
@@ -1376,7 +1376,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
         notAfter: widget.notAfter,
       );
       if (!mounted || generation != _initializationGeneration) {
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
         return;
       }
       _controller = controller;
@@ -1394,7 +1394,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
         _controllerCreated = false;
         _isInitialized = false;
         controller.removeListener(_onVideoTick);
-        await controller.dispose();
+        await MediaVideoService.disposeController(controller);
       }
       if (mounted && generation == _initializationGeneration) {
         setState(() => _hasError = true);
@@ -1405,19 +1405,25 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
   void _play() {
     if (!mounted || !_controllerCreated || !_isInitialized || widget.isPaused) return;
     final generation = _initializationGeneration;
-    final value = _controller.value;
+    final controller = _controller;
+    final value = controller.value;
     if (value.duration.inMilliseconds > 0 && value.position >= value.duration) {
       _sentEnd = false;
-      _controller.seekTo(Duration.zero).then((_) {
+      controller.seekTo(Duration.zero).then((_) {
         if (mounted &&
             _controllerCreated &&
+            identical(_controller, controller) &&
             generation == _initializationGeneration &&
             !widget.isPaused) {
-          _controller.play();
+          return controller.play();
         }
+      }).catchError((_) {
+        // A stale or disposed platform player must not create an unhandled error.
       });
     } else {
-      _controller.play();
+      controller.play().catchError((_) {
+        // Playback can be retried after the platform player recovers.
+      });
     }
   }
 
@@ -1431,7 +1437,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
     if (_sentEnd || widget.isPaused) return;
     if (value.duration.inMilliseconds > 0 && value.position >= value.duration) {
       _sentEnd = true;
-      _controller.pause();
+      _controller.pause().catchError((_) {});
       widget.onEnded?.call();
     }
   }
@@ -1459,7 +1465,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
       final controller = _controller;
       _controllerCreated = false;
       controller.removeListener(_onVideoTick);
-      controller.dispose();
+      MediaVideoService.disposeController(controller);
     }
     super.dispose();
   }
@@ -1474,7 +1480,7 @@ class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
         ),
       );
     }
-    if (!_isInitialized || !_controller.value.isInitialized) {
+    if (!_controllerCreated || !_isInitialized || !_controller.value.isInitialized) {
       return const Center(
         child: CircularProgressIndicator(
           color: SparrowColors.primary,

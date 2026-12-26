@@ -472,6 +472,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final uploaded = <UploadedMedia>[];
     var messageCreated = false;
+    var messageWriteAttempted = false;
     try {
       final xfile = await _picker.pickImage(source: source);
       if (xfile == null) return;
@@ -489,9 +490,9 @@ class _ChatScreenState extends State<ChatScreen> {
         throw const MediaValidationException('This upload requires an image.');
       }
 
-      // The insert response is the commit boundary. If the timestamp update
-      // later fails, retain the message's media rather than deleting a
-      // referenced object after the message row already exists.
+      // If the response is lost, the message may already reference this object.
+      // Retain it after any attempted write; only pre-write failures are cleaned.
+      messageWriteAttempted = true;
       await SupabaseService().client.from(SparrowConstants.tableMessages).insert({
         'id': messageId,
         'conversation_id': widget.conversationId,
@@ -512,7 +513,7 @@ class _ChatScreenState extends State<ChatScreen> {
       var message = messageCreated
           ? 'Image message was sent, but the conversation timestamp was not updated: $e'
           : 'Failed to send image: $e';
-      if (!messageCreated && uploaded.isNotEmpty) {
+      if (!messageWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
       }
