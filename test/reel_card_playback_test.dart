@@ -28,6 +28,9 @@ class RecordingPlaybackController extends ReelPlaybackController {
   void setPlaybackSpeed(double speed) => calls.add('speed:$speed');
 
   @override
+  void togglePlayPause() => calls.add('toggle');
+
+  @override
   Future<void> dispose() async => calls.add('dispose');
 }
 
@@ -93,8 +96,14 @@ void main() {
     ]);
     expect(controller.calls.where((call) => call.startsWith('load:')), hasLength(1));
 
-    await tester.tap(find.text('1.0×'));
+    final speedText = find.text('1.0×');
+    final speedLocation = tester.getCenter(speedText);
+    final hit = tester.binding.hitTestInView(speedLocation, tester.view);
+    debugPrint('REEL_SPEED_RECT ${tester.getRect(speedText)}');
+    debugPrint('REEL_SPEED_HIT ${hit.path.map((entry) => entry.target.runtimeType).toList()}');
+    await tester.tap(speedText);
     await tester.pump();
+    debugPrint('REEL_SPEED_CALLS ${controller.calls}');
     expect(controller.calls.last, 'speed:1.25');
 
     await tester.pumpWidget(host(cardFor(
