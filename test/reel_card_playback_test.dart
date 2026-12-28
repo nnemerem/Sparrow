@@ -93,7 +93,7 @@ void main() {
     ]);
     expect(controller.calls.where((call) => call.startsWith('load:')), hasLength(1));
 
-    await tester.tap(find.text('1×'));
+    await tester.tap(find.text('1.0×'));
     await tester.pump();
     expect(controller.calls.last, 'speed:1.25');
 
