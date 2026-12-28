@@ -16,9 +16,14 @@ import 'audio_test_fixtures.dart';
 class FakeAudioPlayer extends SoLoudAudioPlayer {
   Duration _duration = Duration.zero;
   int _position = 0;
+  double _speed = 1;
+  bool _playing = false;
   final _events = Stream<AudioVisualizationData>.empty();
   Completer<void>? loadGate;
   Completer<void>? unloadGate;
+  Completer<void>? speedGate;
+  Completer<void>? toggleGate;
+  Object? toggleError;
 
   @override
   Duration get duration => _duration;
@@ -27,7 +32,9 @@ class FakeAudioPlayer extends SoLoudAudioPlayer {
   int get positionMs => _position;
 
   @override
-  bool get isPlaying => false;
+  bool get isPlaying => _playing;
+
+  double get speed => _speed;
 
   @override
   bool get supportsIndependentLivePitch => true;
@@ -48,6 +55,8 @@ class FakeAudioPlayer extends SoLoudAudioPlayer {
     if (gate != null) await gate.future;
     _duration = Duration(milliseconds: playback.asset.durationMs ?? 0);
     _position = project.positionMs;
+    _speed = project.speed;
+    _playing = false;
     return _duration;
   }
 
@@ -57,7 +66,28 @@ class FakeAudioPlayer extends SoLoudAudioPlayer {
     unloadGate = null;
     _duration = Duration.zero;
     _position = 0;
+    _speed = 1;
+    _playing = false;
     if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    _speed = normalizeSpeed(speed);
+    final gate = speedGate;
+    speedGate = null;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<void> togglePlayPause() async {
+    final gate = toggleGate;
+    toggleGate = null;
+    if (gate != null) await gate.future;
+    final error = toggleError;
+    toggleError = null;
+    if (error != null) throw error;
+    _playing = !_playing;
   }
 
   @override
@@ -187,6 +217,60 @@ void main() {
       controller.saveRenderResult(makeRenderJob(resultAssetId: 'render-1')),
       throwsFormatException,
     );
+  });
+
+  test('an older play failure cannot set an error on a newer asset', () async {
+    final player = FakeAudioPlayer();
+    final controller = await openController(
+      'owner-1',
+      'owner-1',
+      player: player,
+      assetId: 'old-asset',
+    );
+    final toggleGate = Completer<void>();
+    player.toggleGate = toggleGate;
+    player.toggleError = StateError('stale playback failure');
+
+    final toggling = controller.togglePlayPause();
+    await Future<void>.delayed(Duration.zero);
+    await controller.openPlayback(
+      makeAudioPlayback(makeAudioAsset(id: 'new-asset', ownerId: 'owner-1')),
+      persist: false,
+    );
+    toggleGate.complete();
+    await toggling;
+
+    expect(controller.currentAssetId, 'new-asset');
+    expect(controller.error, isNull);
+    expect(controller.isPlaying, isFalse);
+  });
+
+  test('an older speed completion cannot modify a newer project', () async {
+    final player = FakeAudioPlayer();
+    final controller = await openController(
+      'owner-1',
+      'owner-1',
+      player: player,
+      assetId: 'old-asset',
+    );
+    final speedGate = Completer<void>();
+    player.speedGate = speedGate;
+
+    final setting = controller.setSpeed(2, persist: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.speed, 2);
+    await controller.openPlayback(
+      makeAudioPlayback(makeAudioAsset(id: 'new-asset', ownerId: 'owner-1')),
+      persist: false,
+    );
+    expect(controller.speed, 1);
+    expect(player.speed, 1);
+
+    speedGate.complete();
+    await setting;
+    expect(controller.currentAssetId, 'new-asset');
+    expect(controller.speed, 1);
+    expect(player.speed, 1);
   });
 
   test('an older stop cannot clear a newer loaded asset', () async {

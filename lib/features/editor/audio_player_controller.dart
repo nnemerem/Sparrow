@@ -65,6 +65,7 @@ class AudioPlayerController extends ChangeNotifier {
   bool get isRendering => _rendering;
   bool get isSaving => _saving;
   bool get hasAudio => _asset != null && _durationMs > 0;
+  bool get _canControlPlayback => !_closed && !_loading && hasAudio;
   String? get error => _error;
   bool get supportsIndependentLivePitch => _player.supportsIndependentLivePitch;
   bool get canEdit {
@@ -186,6 +187,7 @@ class AudioPlayerController extends ChangeNotifier {
       }
       if (autoplay && loadGeneration == _generation && !_closed) {
         await _player.play();
+        if (loadGeneration != _generation || _closed) return;
         _playing = _player.isPlaying;
         _notify();
       }
@@ -237,21 +239,27 @@ class AudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
-    if (!hasAudio || _loading) return;
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     try {
       await _player.togglePlayPause();
+      if (!_canControlPlayback || generation != _generation) return;
       _playing = _player.isPlaying;
       _positionMs = _player.positionMs;
       if (!_playing) await _persistProject();
       _notify();
     } catch (error) {
-      _setActionError('Playback could not start. Try loading the sound again.', error);
+      if (_canControlPlayback && generation == _generation) {
+        _setActionError('Playback could not start. Try loading the sound again.', error);
+      }
     }
   }
 
   Future<void> seekTo(int value, {bool persist = true}) async {
-    if (!hasAudio) return;
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     await _player.seekTo(value);
+    if (!_canControlPlayback || generation != _generation) return;
     _positionMs = _player.positionMs.clamp(0, _durationMs);
     _replaceProject(_project?.copyWith(positionMs: _positionMs));
     _notify();
@@ -261,8 +269,11 @@ class AudioPlayerController extends ChangeNotifier {
   Future<void> nudge(int deltaMs) => seekTo(_positionMs + deltaMs);
 
   Future<void> setSpeed(double value, {bool persist = true}) async {
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     final normalized = normalizeSpeed(value);
     await _player.setSpeed(normalized);
+    if (!_canControlPlayback || generation != _generation) return;
     _replaceProject(_project?.copyWith(speed: normalized));
     _notify();
     if (persist) await _persistProject();
@@ -272,21 +283,28 @@ class AudioPlayerController extends ChangeNotifier {
     if (!_player.supportsIndependentLivePitch) {
       throw UnsupportedError('Independent live pitch is available in the native app; use WAV export on web.');
     }
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     final normalized = normalizePitch(value);
     await _player.setPitch(normalized);
+    if (!_canControlPlayback || generation != _generation) return;
     _replaceProject(_project?.copyWith(pitchSemitones: normalized));
     _notify();
     if (persist) await _persistProject();
   }
 
   Future<void> setChannelMode(AudioChannelMode mode) async {
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     await _player.setChannelMode(mode);
+    if (!_canControlPlayback || generation != _generation) return;
     _replaceProject(_project?.copyWith(channelMode: mode));
     _notify();
     await _persistProject();
   }
 
   Future<void> setLoopStart(int value) async {
+    if (!_canControlPlayback) return;
     final project = _project;
     if (project == null) return;
     final start = value.clamp(0, _durationMs);
@@ -300,6 +318,7 @@ class AudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> setLoopEnd(int value) async {
+    if (!_canControlPlayback) return;
     final project = _project;
     if (project == null) return;
     final end = value.clamp(0, _durationMs);
@@ -313,6 +332,7 @@ class AudioPlayerController extends ChangeNotifier {
   }
 
   Future<void> setLoopEnabled(bool enabled) async {
+    if (!_canControlPlayback) return;
     final project = _project;
     if (project == null) return;
     final start = project.loopStartMs;
@@ -326,7 +346,10 @@ class AudioPlayerController extends ChangeNotifier {
   Future<void> clearLoop() => _applyLoop(null, null, false);
 
   Future<void> _applyLoop(int? start, int? end, bool enabled) async {
+    if (!_canControlPlayback) return;
+    final generation = _generation;
     await _player.setLoop(enabled: enabled, startMs: start, endMs: end);
+    if (!_canControlPlayback || generation != _generation) return;
     _replaceProject(_project?.copyWith(
       loopEnabled: enabled,
       loopStartMs: start,

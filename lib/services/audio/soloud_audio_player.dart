@@ -203,8 +203,14 @@ class SoLoudAudioPlayer {
       _channelMode = project.channelMode;
       _handle = _startVoice(paused: true);
       await setPitch(_pitchSemitones);
+      if (generation != _generation || _disposed) {
+        throw const AudioDownloadException('The audio load was cancelled.', statusCode: 499);
+      }
       _applyChannelMode();
       await seekTo(_initialPosition());
+      if (generation != _generation || _disposed) {
+        throw const AudioDownloadException('The audio load was cancelled.', statusCode: 499);
+      }
       return length;
     } catch (error) {
       final sourceToDispose = loaded;
