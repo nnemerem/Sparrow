@@ -31,7 +31,7 @@ dependencies:
   # screen wake lock. Exact pins keep the native/web API contracts reviewable.
   flutter_soloud: 5.6.1
   file_picker: 13.6.3
-  wakelock_plus: 1.8.2
+  wakelock_plus: 1.8.0
   crypto: 3.0.7
   web: 1.1.2
 
