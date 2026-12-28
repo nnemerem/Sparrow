@@ -476,40 +476,42 @@ class _ReelCardState extends State<ReelCard> {
                             : null,
                       ),
                       const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            profile?['display_name'] ?? profile?['username'] ?? 'Unknown',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile?['display_name'] ?? profile?['username'] ?? 'Unknown',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          if (musicTitle != null)
-                            Row(
-                              children: [
-                                SvgPicture.asset(
-                                  'assets/icons/music.svg',
-                                  width: 12,
-                                  height: 12,
-                                  colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
-                                ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.8),
-                                      fontSize: 12,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
+                            if (musicTitle != null)
+                              Row(
+                                children: [
+                                  SvgPicture.asset(
+                                    'assets/icons/music.svg',
+                                    width: 12,
+                                    height: 12,
+                                    colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
                                   ),
-                                ),
-                              ],
-                            ),
-                        ],
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.8),
+                                        fontSize: 12,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
