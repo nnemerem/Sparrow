@@ -154,6 +154,7 @@ class ReelPlaybackController {
   bool _isCurrent = true;
   bool _isRouteActive = true;
   bool _isAppActive = true;
+  int _overlayDepth = 0;
   double _playbackSpeed = 1;
   double? _appliedVideoVolume;
   Future<void>? _playerTransition;
@@ -175,7 +176,10 @@ class ReelPlaybackController {
   bool get hasAudioError => _hasAudioError;
   bool get hasAttachedAudio =>
       _reelId != null && _audioAssetId != null;
-  bool get _personalShouldPlay => !_userPaused && shouldPlayReel(
+  bool get _personalShouldPlay =>
+      !_userPaused &&
+      _overlayDepth == 0 &&
+      shouldPlayReel(
         isCurrent: _isCurrent,
         isRouteActive: _isRouteActive,
         isAppActive: _isAppActive,
@@ -274,6 +278,24 @@ class ReelPlaybackController {
     _isAppActive = value;
     _activateIfNeeded();
     _requestUpdate();
+  }
+
+  /// Pauses for a modal overlay until it closes. Depth is required because
+  /// Detail can open a collection sheet or dialog directly from its options
+  /// sheet. A finally block releases the gate even when presenting fails.
+  Future<T> runOverlay<T>(Future<T> Function() show) async {
+    if (_disposed) throw StateError('The Reel playback controller is disposed.');
+    _overlayDepth++;
+    _requestUpdate();
+    try {
+      return await show();
+    } finally {
+      _overlayDepth--;
+      if (!_disposed) {
+        _activateIfNeeded();
+        _requestUpdate();
+      }
+    }
   }
 
   void togglePlayPause() {

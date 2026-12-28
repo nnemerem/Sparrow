@@ -296,6 +296,70 @@ void main() {
     expect(audio.isPlaying, isTrue);
   });
 
+  test('nested overlays pause both sources until the last one closes', () async {
+    final harness = PlaybackHarness();
+    await harness.load();
+    await drainTasks();
+    final audio = harness.audios.single;
+    final firstGate = Completer<void>();
+    final secondGate = Completer<void>();
+    expect(harness.video.playing, isTrue);
+    expect(audio.isPlaying, isTrue);
+
+    final firstOverlay = harness.controller.runOverlay(() => firstGate.future);
+    await drainTasks();
+    expect(harness.video.playing, isFalse);
+    expect(harness.controller.isPlaying, isFalse);
+    expect(audio.isPlaying, isFalse);
+    expect(audio.syncs.last.isPlaying, isFalse);
+
+    final secondOverlay = harness.controller.runOverlay(() => secondGate.future);
+    firstGate.complete();
+    await firstOverlay;
+    await drainTasks();
+    expect(harness.video.playing, isFalse);
+    expect(audio.isPlaying, isFalse);
+
+    secondGate.complete();
+    await secondOverlay;
+    await drainTasks();
+    expect(harness.video.playing, isTrue);
+    expect(harness.controller.isPlaying, isTrue);
+    expect(audio.isPlaying, isTrue);
+    expect(audio.syncs.last.isPlaying, isTrue);
+  });
+
+  test('an overlay failure releases the playback gate', () async {
+    final harness = PlaybackHarness();
+    await harness.load();
+    await drainTasks();
+
+    await expectLater(
+      harness.controller.runOverlay(
+        () => Future<void>.error(StateError('presentation failed')),
+      ),
+      throwsStateError,
+    );
+    await drainTasks();
+    expect(harness.video.playing, isTrue);
+    expect(harness.audios.single.isPlaying, isTrue);
+  });
+
+  test('an overlay respects a user pause when it closes', () async {
+    final harness = PlaybackHarness();
+    await harness.load();
+    await drainTasks();
+    harness.controller.togglePlayPause();
+    await drainTasks();
+    expect(harness.video.playing, isFalse);
+
+    await harness.controller.runOverlay(() => Future<void>.value());
+    await drainTasks();
+    expect(harness.video.playing, isFalse);
+    expect(harness.controller.isPlaying, isFalse);
+    expect(harness.audios.single.isPlaying, isFalse);
+  });
+
   test('a route pause waits for an in-flight play then is the final command', () async {
     final harness = PlaybackHarness();
     final playGate = Completer<void>();

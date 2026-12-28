@@ -28,6 +28,16 @@ class RecordingPlaybackController extends ReelPlaybackController {
   void setPlaybackSpeed(double speed) => calls.add('speed:$speed');
 
   @override
+  Future<T> runOverlay<T>(Future<T> Function() show) async {
+    calls.add('overlay:start');
+    try {
+      return await show();
+    } finally {
+      calls.add('overlay:end');
+    }
+  }
+
+  @override
   Future<void> dispose() async => calls.add('dispose');
 }
 
@@ -37,12 +47,16 @@ ReelCard cardFor(
   bool isRouteActive = true,
   bool isAppActive = true,
   String audioAssetId = 'asset-1',
+  String? musicTitle,
+  String? musicArtist,
 }) {
   return ReelCard(
     reel: {
       'id': 'reel-1',
       'video_url': 'private-video',
       'audio_asset_id': audioAssetId,
+      'music_title': musicTitle,
+      'music_artist': musicArtist,
       'profiles': <String, dynamic>{},
     },
     isCurrent: isCurrent,
@@ -112,6 +126,32 @@ void main() {
     await tester.pumpWidget(host(const SizedBox()));
     await tester.pump();
     expect(controller.calls.last, 'dispose');
+  });
+
+  testWidgets('ReelCard music info is inside the playback overlay gate',
+      (tester) async {
+    final controller = RecordingPlaybackController();
+    await tester.pumpWidget(host(cardFor(
+      controller,
+      musicTitle: 'Original sound',
+      musicArtist: 'Creator',
+    )));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('reel-music-button')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(controller.calls.where((call) => call == 'overlay:start'), hasLength(1));
+    expect(controller.calls, isNot(contains('overlay:end')));
+
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.calls.where((call) => call == 'overlay:end'), hasLength(1));
+
+    await tester.pumpWidget(host(const SizedBox()));
+    await tester.pump();
   });
 
   testWidgets('ReelCard disposes a replaced controller before using its successor',

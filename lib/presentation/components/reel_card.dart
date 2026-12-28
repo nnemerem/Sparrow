@@ -147,6 +147,22 @@ class _ReelCardState extends State<ReelCard> {
     );
   }
 
+  Future<void> _showMusicDetails(String title, String? artist) async {
+    await _playback.runOverlay(
+      () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: SparrowColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
+          ),
+          title: const Text('Music'),
+          content: Text('$title${artist != null ? ' — $artist' : ''}'),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlaybackSpeedControl() {
     final label = '${_playback.playbackSpeed}x playback speed';
     return Semantics(
@@ -418,8 +434,12 @@ class _ReelCardState extends State<ReelCard> {
                 // Music/remix button
                 if (musicTitle != null)
                   _MusicButton(
+                    key: const ValueKey('reel-music-button'),
                     musicTitle: musicTitle,
                     musicArtist: musicArtist,
+                    onTap: () => unawaited(
+                      _showMusicDetails(musicTitle, musicArtist),
+                    ),
                   ),
               ],
             ),
@@ -644,28 +664,18 @@ class _ActionButton extends StatelessWidget {
 class _MusicButton extends StatelessWidget {
   final String musicTitle;
   final String? musicArtist;
+  final VoidCallback onTap;
 
   const _MusicButton({
     required this.musicTitle,
+    required this.onTap,
     this.musicArtist,
   });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            backgroundColor: SparrowColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-            ),
-            title: const Text('Music'),
-            content: Text('$musicTitle${musicArtist != null ? ' — $musicArtist' : ''}'),
-          ),
-        );
-      },
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(

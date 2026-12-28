@@ -598,7 +598,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
 
   /// Open the complete Microsoft emoji catalog for a comment reaction.
   Future<void> _showEmojiPicker(String commentId) async {
-    final selected = await showAnimatedEmojiPicker(context);
+    final selected = await _playback.runOverlay(
+      () => showAnimatedEmojiPicker(context),
+    );
     if (selected != null && mounted) {
       await _toggleCommentReaction(commentId, selected);
     }
@@ -811,13 +813,31 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
 
   void _onShare() {
     AuthGuard.run(context, onAuthenticated: () {
-      ShareSheet.show(
-        context,
-        link: 'sparrow://reel/${widget.reelId}',
-        caption: _reel?['caption'] as String?,
-        shareText: 'Check out this reel',
-      );
+      unawaited(_playback.runOverlay<void>(
+        () => ShareSheet.show(
+          context,
+          link: 'sparrow://reel/${widget.reelId}',
+          caption: _reel?['caption'] as String?,
+          shareText: 'Check out this reel',
+        ),
+      ));
     }, actionName: 'share');
+  }
+
+  Future<void> _showMusicDetails(String title, String? artist) async {
+    await _playback.runOverlay(
+      () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: SparrowColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
+          ),
+          title: const Text('Music'),
+          content: Text('$title${artist != null ? ' — $artist' : ''}'),
+        ),
+      ),
+    );
   }
 
   int _getFluttersCount() =>
@@ -1075,6 +1095,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                     _MusicButton(
                       musicTitle: musicTitle,
                       musicArtist: musicArtist,
+                      onTap: () => unawaited(
+                        _showMusicDetails(musicTitle, musicArtist),
+                      ),
                     ),
                 ],
               ),
@@ -1188,56 +1211,58 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
     return currentUserId != null && _reel?['user_id'] == currentUserId;
   }
 
-  void _showReelOptions() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        constraints: const BoxConstraints(maxHeight: 400),
-        decoration: BoxDecoration(
-          color: SparrowColors.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+  Future<void> _showReelOptions() async {
+    await _playback.runOverlay(
+      () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (context) => Container(
+          constraints: const BoxConstraints(maxHeight: 400),
+          decoration: BoxDecoration(
+            color: SparrowColors.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
-                title: const Text('Report'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _openReport();
-                },
-              ),
-              ListTile(
-                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
-                title: const Text('Add to collection'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _showAddToCollectionDialog(itemType: 'reel');
-                },
-              ),
-              if (_isOwner)
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 ListTile(
-                  leading: SvgPicture.asset(
-                    'assets/icons/delete.svg',
-                    width: 24,
-                    height: 24,
-                    colorFilter: ColorFilter.mode(SparrowColors.error, BlendMode.srcIn),
-                  ),
-                  title: Text(
-                    'Delete reel',
-                    style: TextStyle(color: SparrowColors.error),
-                  ),
+                  leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                  title: const Text('Report'),
                   onTap: () {
                     Navigator.of(context).pop();
-                    _confirmDeleteReel();
+                    _openReport();
                   },
                 ),
-            ],
+                ListTile(
+                  leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
+                  title: const Text('Add to collection'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    unawaited(_showAddToCollectionDialog(itemType: 'reel'));
+                  },
+                ),
+                if (_isOwner)
+                  ListTile(
+                    leading: SvgPicture.asset(
+                      'assets/icons/delete.svg',
+                      width: 24,
+                      height: 24,
+                      colorFilter: ColorFilter.mode(SparrowColors.error, BlendMode.srcIn),
+                    ),
+                    title: Text(
+                      'Delete reel',
+                      style: TextStyle(color: SparrowColors.error),
+                    ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(_confirmDeleteReel());
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1248,192 +1273,202 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
   // Add to collection
   // ---------------------------------------------------------------------------
 
-  void _showAddToCollectionDialog({required String itemType}) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: SparrowColors.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+  Future<void> _showAddToCollectionDialog({required String itemType}) async {
+    await _playback.runOverlay(
+      () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (context) => Container(
+          decoration: BoxDecoration(
+            color: SparrowColors.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(
-                color: SparrowColors.divider,
-                borderRadius: BorderRadius.circular(2),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: SparrowColors.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            const Text(
-              'Save to collection',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: SparrowColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_collections.isEmpty) ...[
               const Text(
-                'No collections yet. Create one from your profile.',
+                'Save to collection',
                 style: TextStyle(
-                  fontSize: 14,
-                  color: SparrowColors.textTertiary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: SparrowColors.textPrimary,
                 ),
               ),
               const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(
-                  Icons.add,
-                  color: SparrowColors.primary,
-                  size: 20,
+              if (_collections.isEmpty) ...[
+                const Text(
+                  'No collections yet. Create one from your profile.',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: SparrowColors.textTertiary,
+                  ),
                 ),
-                title: const Text('New Collection'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showCreateCollectionDialog();
-                },
-              ),
-            ] else ...[
-              ..._collections.map((collection) {
-                return ListTile(
+                const SizedBox(height: 16),
+                ListTile(
                   leading: const Icon(
-                    Icons.bookmark,
-                    color: SparrowColors.textSecondary,
-                    size: 22,
+                    Icons.add,
+                    color: SparrowColors.primary,
+                    size: 20,
                   ),
-                  title: Text(
-                    collection['name'] ?? 'Collection',
-                    style: TextStyle(
-                      color: SparrowColors.textPrimary,
-                      fontSize: 15,
-                    ),
-                  ),
-                  onTap: () async {
+                  title: const Text('New Collection'),
+                  onTap: () {
                     Navigator.pop(context);
-                    await SupabaseService().addToCollection(
-                      collectionId: collection['id'] as String,
-                      chirpId: itemType == 'chirp' ? widget.reelId : null,
-                      reelId: itemType == 'reel' ? widget.reelId : null,
-                    );
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Saved to collection'),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    }
+                    unawaited(_showCreateCollectionDialog());
                   },
-                );
-              }).toList(),
-              const Divider(color: SparrowColors.divider),
-              ListTile(
-                leading: const Icon(
-                  Icons.add,
-                  color: SparrowColors.primary,
-                  size: 20,
                 ),
-                title: const Text('New Collection'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showCreateCollectionDialog();
-                },
-              ),
+              ] else ...[
+                ..._collections.map((collection) {
+                  return ListTile(
+                    leading: const Icon(
+                      Icons.bookmark,
+                      color: SparrowColors.textSecondary,
+                      size: 22,
+                    ),
+                    title: Text(
+                      collection['name'] ?? 'Collection',
+                      style: TextStyle(
+                        color: SparrowColors.textPrimary,
+                        fontSize: 15,
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      await SupabaseService().addToCollection(
+                        collectionId: collection['id'] as String,
+                        chirpId: itemType == 'chirp' ? widget.reelId : null,
+                        reelId: itemType == 'reel' ? widget.reelId : null,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Saved to collection'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  );
+                }).toList(),
+                const Divider(color: SparrowColors.divider),
+                ListTile(
+                  leading: const Icon(
+                    Icons.add,
+                    color: SparrowColors.primary,
+                    size: 20,
+                  ),
+                  title: const Text('New Collection'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    unawaited(_showCreateCollectionDialog());
+                  },
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 
   // Show a create-collection dialog (reused from profile screen pattern)
-  void _showCreateCollectionDialog() {
+  Future<void> _showCreateCollectionDialog() async {
     final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: SparrowColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-        ),
-        title: const Text('New Collection'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: const TextStyle(color: SparrowColors.textPrimary),
-          decoration: InputDecoration(
-            hintText: 'Collection name',
-            hintStyle: TextStyle(color: SparrowColors.textTertiary),
-            border: const UnderlineInputBorder(),
-            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+    try {
+      await _playback.runOverlay(
+        () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            backgroundColor: SparrowColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
+            ),
+            title: const Text('New Collection'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              style: const TextStyle(color: SparrowColors.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'Collection name',
+                hintStyle: TextStyle(color: SparrowColors.textTertiary),
+                border: const UnderlineInputBorder(),
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final name = controller.text.trim();
+                  if (name.isEmpty) return;
+                  Navigator.pop(context);
+                  final id = await SupabaseService().createCollection(name);
+                  if (id != null && mounted) {
+                    setState(() {
+                      _collections.insert(0, {
+                        'id': id,
+                        'name': name,
+                        'user_id': SupabaseService().currentUser?.id,
+                        'created_at': DateTime.now().toIso8601String(),
+                      });
+                    });
+                  }
+                },
+                child: const Text('Create'),
+              ),
+            ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isEmpty) return;
-              Navigator.pop(context);
-              final id = await SupabaseService().createCollection(name);
-              if (id != null && mounted) {
-                setState(() {
-                  _collections.insert(0, {
-                    'id': id,
-                    'name': name,
-                    'user_id': SupabaseService().currentUser?.id,
-                    'created_at': DateTime.now().toIso8601String(),
-                  });
-                });
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
-  void _confirmDeleteReel() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: SparrowColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-        ),
-        title: const Text('Delete reel?'),
-        content: const Text(
-          'This cannot be undone. Flutters and comments on the reel will be removed.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+  Future<void> _confirmDeleteReel() async {
+    await _playback.runOverlay(
+      () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: SparrowColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
           ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _onDeleteReel();
-            },
-            child: Text(
-              'Delete',
-              style: TextStyle(color: SparrowColors.error),
+          title: const Text('Delete reel?'),
+          content: const Text(
+            'This cannot be undone. Flutters and comments on the reel will be removed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
             ),
-          ),
-        ],
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _onDeleteReel();
+              },
+              child: Text(
+                'Delete',
+                style: TextStyle(color: SparrowColors.error),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1941,9 +1976,11 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                       tooltip: 'Choose a Microsoft emoji',
                       icon: const Icon(Icons.emoji_emotions_outlined, color: Colors.white),
                       onPressed: () async {
-                        final inserted = await insertAnimatedEmojiIntoController(
-                          context,
-                          _commentController,
+                        final inserted = await _playback.runOverlay(
+                          () => insertAnimatedEmojiIntoController(
+                            context,
+                            _commentController,
+                          ),
                         );
                         if (inserted && mounted) {
                           setState(() {});
@@ -2148,28 +2185,18 @@ class _ActionButton extends StatelessWidget {
 class _MusicButton extends StatelessWidget {
   final String musicTitle;
   final String? musicArtist;
+  final VoidCallback onTap;
 
   const _MusicButton({
     required this.musicTitle,
+    required this.onTap,
     this.musicArtist,
   });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            backgroundColor: SparrowColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-            ),
-            title: const Text('Music'),
-            content: Text('$musicTitle${musicArtist != null ? ' — $musicArtist' : ''}'),
-          ),
-        );
-      },
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
