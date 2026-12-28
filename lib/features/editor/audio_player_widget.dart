@@ -181,7 +181,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
             String title,
             String subtitle,
             bool value,
-            ValueChanged<bool> update,
+            Future<void> Function(bool) onChanged,
           ) {
             return SwitchListTile(
               title: Text(title),
@@ -189,12 +189,12 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
               value: value,
               onChanged: (changed) {
                 setSheetState(() {});
-                unawaited(_run(() => update(changed)));
+                unawaited(_run(() => onChanged(changed)));
               },
             );
           }
 
-          Future<void> update(AudioStudioPreferences value) =>
+          Future<void> savePreferences(AudioStudioPreferences value) =>
               controller.updatePreferences(value);
 
           return DraggableScrollableSheet(
@@ -212,31 +212,31 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 toggle('Recall position', 'Resume where you stopped.', preferences.recallPosition,
-                    (value) => update(preferences.copyWith(recallPosition: value))),
+                    (value) => savePreferences(preferences.copyWith(recallPosition: value))),
                 toggle('Recall speed', 'Keep the last speed for each project.', preferences.recallSpeed,
-                    (value) => update(preferences.copyWith(recallSpeed: value))),
+                    (value) => savePreferences(preferences.copyWith(recallSpeed: value))),
                 toggle('Recall pitch', 'Keep the last pitch for each project.', preferences.recallPitch,
-                    (value) => update(preferences.copyWith(recallPitch: value))),
+                    (value) => savePreferences(preferences.copyWith(recallPitch: value))),
                 toggle('Recall A/B loop', 'Restore loop points and enabled state.', preferences.recallLoop,
-                    (value) => update(preferences.copyWith(recallLoop: value))),
+                    (value) => savePreferences(preferences.copyWith(recallLoop: value))),
                 toggle('Recall markers', 'Restore up to 100 markers per project.', preferences.recallMarkers,
-                    (value) => update(preferences.copyWith(recallMarkers: value))),
+                    (value) => savePreferences(preferences.copyWith(recallMarkers: value))),
                 toggle('Reload last song', 'Offer the last opened sound next time.', preferences.reloadLastSong,
-                    (value) => update(preferences.copyWith(reloadLastSong: value))),
+                    (value) => savePreferences(preferences.copyWith(reloadLastSong: value))),
                 toggle('WAV export', 'Show high-quality offline WAV render controls.', preferences.exportAsWav,
-                    (value) => update(preferences.copyWith(exportAsWav: value))),
+                    (value) => savePreferences(preferences.copyWith(exportAsWav: value))),
                 toggle('Tap waveform to play/pause', 'Tapping also seeks to that position.', preferences.tapWaveformToPlayPause,
-                    (value) => update(preferences.copyWith(tapWaveformToPlayPause: value))),
+                    (value) => savePreferences(preferences.copyWith(tapWaveformToPlayPause: value))),
                 toggle('Limit jumps to 15 seconds', 'Cap transport skip buttons at 15 seconds.', preferences.limitJumpTo15Seconds,
-                    (value) => update(preferences.copyWith(limitJumpTo15Seconds: value))),
+                    (value) => savePreferences(preferences.copyWith(limitJumpTo15Seconds: value))),
                 toggle('Enable loop after A/B', 'Turn on looping when both points become valid.', preferences.autoEnableLoopOnAb,
-                    (value) => update(preferences.copyWith(autoEnableLoopOnAb: value))),
+                    (value) => savePreferences(preferences.copyWith(autoEnableLoopOnAb: value))),
                 toggle('Piano keys and spectrum', 'Show live FFT above a piano keyboard.', preferences.showKeyboardAndSpectrum,
-                    (value) => update(preferences.copyWith(showKeyboardAndSpectrum: value))),
+                    (value) => savePreferences(preferences.copyWith(showKeyboardAndSpectrum: value))),
                 toggle('High-precision time', 'Show milliseconds in the transport.', preferences.highPrecisionTime,
-                    (value) => update(preferences.copyWith(highPrecisionTime: value))),
+                    (value) => savePreferences(preferences.copyWith(highPrecisionTime: value))),
                 toggle('Keep screen awake', 'Prevent auto-lock while this editor is open.', preferences.disableScreenAutoLock,
-                    (value) => update(preferences.copyWith(disableScreenAutoLock: value))),
+                    (value) => savePreferences(preferences.copyWith(disableScreenAutoLock: value))),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<AudioChannelMode>(
                   initialValue: preferences.channelMode,
@@ -246,7 +246,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
                   onChanged: (mode) {
                     if (mode == null) return;
                     setSheetState(() {});
-                    unawaited(_run(() => update(preferences.copyWith(channelMode: mode))));
+                    unawaited(_run(() => savePreferences(preferences.copyWith(channelMode: mode))));
                   },
                 ),
               ],

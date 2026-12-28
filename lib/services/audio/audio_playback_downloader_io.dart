@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'audio_download_models.dart';
+import 'audio_sha256.dart';
 
 Future<DownloadedAudio> downloadAudioForPlayback({
   required String url,
@@ -33,11 +33,7 @@ Future<DownloadedAudio> downloadAudioForPlayback({
   final safeId = assetId.replaceAll(RegExp(r'[^a-zA-Z0-9-]'), '');
   final file = File('${directory.path}/${safeId.isEmpty ? 'audio' : safeId}-${const Uuid().v4()}.audio');
   final sink = file.openWrite(mode: FileMode.writeOnly);
-  var hashClosed = false;
-  final digestCompleter = Completer<String>();
-  final hash = sha256.startChunkedConversion((digest) {
-    if (!digestCompleter.isCompleted) digestCompleter.complete(digest.toString());
-  });
+  final hash = AudioSha256();
   var total = 0;
   try {
     final request = http.Request('GET', uri)
@@ -53,7 +49,7 @@ Future<DownloadedAudio> downloadAudioForPlayback({
     if (declared > maxBytes || (declared >= 0 && declared != expectedByteSize)) {
       throw const AudioDownloadException('The audio size did not match its metadata.', statusCode: 409);
     }
-    await for (final chunk in response.content) {
+    await for (final List<int> chunk in response.stream) {
       total += chunk.length;
       if (total > maxBytes || total > expectedByteSize) {
         throw const AudioDownloadException('The audio exceeded its verified size limit.', statusCode: 413);
@@ -64,11 +60,9 @@ Future<DownloadedAudio> downloadAudioForPlayback({
     if (total != expectedByteSize) {
       throw const AudioDownloadException('The audio download was incomplete.', statusCode: 409);
     }
-    hash.close();
-    hashClosed = true;
+    final digest = await hash.close();
     await sink.flush();
     await sink.close();
-    final digest = await digestCompleter.future;
     if (expectedSha256 != null && digest != expectedSha256.toLowerCase()) {
       throw const AudioDownloadException('The audio checksum did not match.', statusCode: 409);
     }
@@ -80,9 +74,10 @@ Future<DownloadedAudio> downloadAudioForPlayback({
       sha256: digest,
     );
   } catch (error) {
-    if (!hashClosed) {
-      hash.close();
-      hashClosed = true;
+    try {
+      await hash.close();
+    } catch (_) {
+      // Preserve the original download error.
     }
     try {
       await sink.close();

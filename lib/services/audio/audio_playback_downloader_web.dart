@@ -40,7 +40,7 @@ Future<DownloadedAudio> downloadAudioForPlayback({
     }
     final builder = BytesBuilder(copy: false);
     var total = 0;
-    await for (final chunk in response.content) {
+    await for (final List<int> chunk in response.stream) {
       total += chunk.length;
       if (total > maxBytes || total > expectedByteSize) {
         throw const AudioDownloadException('The audio exceeded its verified size limit.', statusCode: 413);

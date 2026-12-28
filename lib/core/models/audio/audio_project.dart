@@ -330,8 +330,10 @@ class AudioProject {
   }
 
   Map<String, dynamic> renderSettings({required bool useLoopRange}) {
-    final validLoop = loopStartMs != null && loopEndMs != null &&
-        loopEndMs! - loopStartMs! >= 100;
+    final start = loopStartMs;
+    final end = loopEndMs;
+    final validLoop = start != null && end != null &&
+        start >= 0 && end > start && end - start >= 100;
     if (useLoopRange && !validLoop) {
       throw StateError('Set valid A/B points before exporting the loop range.');
     }
@@ -341,8 +343,8 @@ class AudioProject {
       'channelMode': channelMode.wireName,
       'format': 'wav',
       'range': useLoopRange ? 'loop' : 'full',
-      'startMs': useLoopRange ? loopStartMs : 0,
-      'endMs': useLoopRange ? loopEndMs : null,
+      'startMs': useLoopRange ? start : 0,
+      'endMs': useLoopRange ? end : null,
     };
   }
 }

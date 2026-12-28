@@ -67,7 +67,11 @@ class AudioPlayerController extends ChangeNotifier {
   bool get hasAudio => _asset != null && _durationMs > 0;
   String? get error => _error;
   bool get supportsIndependentLivePitch => _player.supportsIndependentLivePitch;
-  bool get canEdit => _userId == null || _asset?.ownerId == _userId;
+  bool get canEdit {
+    final userId = _userId;
+    final ownerId = _asset?.ownerId;
+    return userId != null && ownerId != null && ownerId == userId;
+  }
   String get channelPreviewExplanation => !canEdit
       ? 'Community preview only. Exact channel conversion is available when editing your own uploads.'
       : _player.channelPreviewExplanation;
@@ -443,14 +447,21 @@ class AudioPlayerController extends ChangeNotifier {
     if (job.status != AudioRenderStatus.ready || resultAssetId == null) {
       throw StateError('The render is not ready to save.');
     }
+    final userId = _userId;
+    if (userId == null) {
+      throw const AudioApiException(
+        401,
+        'authentication_required',
+        'Sign in to save your rendered WAV files.',
+      );
+    }
     if (_saving) return false;
     _saving = true;
     _error = null;
     _notify();
     try {
       final playback = await _api.getPlayback(resultAssetId, download: true);
-      final userId = _userId;
-      if (userId != null && playback.asset.ownerId != userId) {
+      if (playback.asset.ownerId != userId) {
         throw const AudioApiException(403, 'not_audio_owner', 'You can save only your own rendered WAV files.');
       }
       final uri = await _api.savePlaybackToDevice(playback);

@@ -55,7 +55,10 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     super.initState();
     _audioApi = AudioApiService();
     _audioCatalog = AudioCatalogStore(_audioApi);
-    _audioPlayer = AudioPlayerController(api: _audioApi);
+    _audioPlayer = AudioPlayerController(
+      api: _audioApi,
+      userId: SupabaseService().currentUser?.id,
+    );
   }
 
   @override
@@ -186,23 +189,28 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       selected: _selectedSound,
       onUpload: () => unawaited(_openAudioStudio()),
     );
-    if (selected != null) _applySelectedSound(selected);
+    if (selected != null) await _applySelectedSound(selected);
   }
 
-  void _applySelectedSound(AudioLibraryEntry selected) {
+  Future<void> _applySelectedSound(AudioLibraryEntry selected) async {
     if (!mounted) return;
     setState(() {
       _selectedSound = selected;
       _musicController.text = selected.asset.title;
       _musicArtistController.text = selected.creatorDisplayName;
     });
+    await _audioPlayer.openAsset(
+      selected.asset,
+      autoplay: false,
+      persist: false,
+    );
   }
 
   Future<void> _openAudioStudio() async {
     final selected = await context.push<AudioLibraryEntry>(
       '${SparrowConstants.routeAudioStudio}?select=true',
     );
-    if (selected != null) _applySelectedSound(selected);
+    if (selected != null) await _applySelectedSound(selected);
   }
 
   Future<void> _removeSound() async {

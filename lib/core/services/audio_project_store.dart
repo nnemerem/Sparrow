@@ -11,18 +11,50 @@ class AudioProjectStore {
   factory AudioProjectStore() => _instance;
 
   Box? _box;
+  Future<void>? _initializing;
 
   Future<void> init() async {
-    _box ??= await Hive.openBox('audio_studio');
+    if (_box != null) return;
+    final pending = _initializing;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final opening = Hive.openBox('audio_studio');
+    _initializing = opening;
+    try {
+      _box = await opening;
+    } finally {
+      if (identical(_initializing, opening)) _initializing = null;
+    }
+  }
+
+  Future<Box> _readyBox() async {
+    await init();
+    final box = _box;
+    if (box == null) {
+      throw StateError('Audio Studio local storage could not be opened.');
+    }
+    return box;
   }
 
   Future<void> close() async {
-    await _box?.close();
+    final pending = _initializing;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {
+        return;
+      }
+    }
+    final box = _box;
     _box = null;
+    await box?.close();
   }
 
   Future<AudioStudioPreferences> getPreferences(String userId) async {
-    final raw = _box?.get(_preferencesKey(userId));
+    final box = await _readyBox();
+    final raw = box.get(_preferencesKey(userId));
     if (raw is! Map) return const AudioStudioPreferences();
     try {
       return AudioStudioPreferences.fromJson(_deepStringMap(raw));
@@ -34,19 +66,22 @@ class AudioProjectStore {
   }
 
   Future<void> savePreferences(String userId, AudioStudioPreferences preferences) async {
-    await _box?.put(_preferencesKey(userId), preferences.toJson());
+    final box = await _readyBox();
+    await box.put(_preferencesKey(userId), preferences.toJson());
   }
 
   Future<String?> getLastAssetId(String userId) async {
-    final value = _box?.get(_lastKey(userId));
+    final box = await _readyBox();
+    final value = box.get(_lastKey(userId));
     return value is String && value.isNotEmpty ? value : null;
   }
 
   Future<void> setLastAssetId(String userId, String? assetId) async {
+    final box = await _readyBox();
     if (assetId == null) {
-      await _box?.delete(_lastKey(userId));
+      await box.delete(_lastKey(userId));
     } else {
-      await _box?.put(_lastKey(userId), assetId);
+      await box.put(_lastKey(userId), assetId);
     }
   }
 
@@ -56,7 +91,8 @@ class AudioProjectStore {
     required int durationMs,
     required AudioStudioPreferences preferences,
   }) async {
-    final raw = _box?.get(_projectKey(userId, assetId));
+    final box = await _readyBox();
+    final raw = box.get(_projectKey(userId, assetId));
     if (raw is! Map) return null;
     try {
       final project = AudioProject.fromJson(_deepStringMap(raw));
@@ -74,14 +110,16 @@ class AudioProjectStore {
     if (project.ownerId != userId) {
       throw ArgumentError('Cannot save another account\'s audio project.');
     }
-    await _box?.put(
+    final box = await _readyBox();
+    await box.put(
       _projectKey(userId, project.assetId),
       project.toJson(),
     );
   }
 
   Future<void> deleteProject(String userId, String assetId) async {
-    await _box?.delete(_projectKey(userId, assetId));
+    final box = await _readyBox();
+    await box.delete(_projectKey(userId, assetId));
     final last = await getLastAssetId(userId);
     if (last == assetId) await setLastAssetId(userId, null);
   }

@@ -272,7 +272,10 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
     }
     setState(() => _openingId = asset.id);
     try {
-      await _player.openAsset(asset);
+      await _player.openAsset(
+        asset,
+        persist: asset.ownerId == _userId,
+      );
       if (mounted && _player.currentAssetId == asset.id && _player.hasAudio) {
         await _showPlayer();
       }

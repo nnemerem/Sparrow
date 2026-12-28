@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +11,7 @@ import '../config/constants.dart';
 import '../core/models/audio/audio_asset.dart';
 import '../core/models/audio/audio_project.dart';
 import '../core/models/audio/audio_render.dart';
+import 'audio/audio_sha256.dart';
 
 class AudioApiException implements Exception {
   final int statusCode;
@@ -47,7 +47,7 @@ class AudioApiService {
   static const int maxLegacyWebExportBytes = 64 * 1024 * 1024;
   static const int maxLegacyNativeExportBytes = 256 * 1024 * 1024;
   static const Duration signedUrlRefreshSkew = Duration(seconds: 30);
-  static const String listColumns = [
+  static final String listColumns = [
     'id', 'owner_id', 'source_asset_id', 'kind', 'original_name', 'title',
     'mime_type', 'byte_size', 'sha256', 'duration_ms', 'sample_rate',
     'channels', 'waveform', 'edit_settings', 'status', 'visibility',
@@ -223,7 +223,10 @@ class AudioApiService {
   }
 
   Future<AudioLocalUpload> inspectLocalFile(PlatformFile file) async {
-    final extension = file.extension.toLowerCase();
+    final dot = file.name.lastIndexOf('.');
+    final extension = (file.extension ??
+            (dot >= 0 ? file.name.substring(dot + 1) : ''))
+        .toLowerCase();
     final contentType = _contentTypes[extension];
     if (contentType == null) {
       throw const AudioApiException(
@@ -233,24 +236,29 @@ class AudioApiService {
       );
     }
     final reportedSize = file.lengthSync() ?? await file.length();
-    final completer = Completer<String>();
-    final hash = sha256.startChunkedConversion((digest) {
-      if (!completer.isCompleted) completer.complete(digest.toString());
-    });
+    final hash = AudioSha256();
     var counted = 0;
-    await for (final chunk in file.readAsByteStream()) {
-      counted += chunk.length;
-      if (counted > maxImportBytes) {
-        throw const AudioApiException(413, 'audio_too_large', 'Audio imports are limited to 200 MB.');
+    try {
+      await for (final List<int> chunk in file.readAsByteStream()) {
+        counted += chunk.length;
+        if (counted > maxImportBytes) {
+          throw const AudioApiException(413, 'audio_too_large', 'Audio imports are limited to 200 MB.');
+        }
+        hash.add(chunk);
       }
-      hash.add(chunk);
+    } catch (_) {
+      try {
+        await hash.close();
+      } catch (_) {
+        // Preserve the file-stream error.
+      }
+      rethrow;
     }
-    hash.close();
+    final digest = await hash.close();
     final byteSize = reportedSize ?? counted;
     if (byteSize != counted || byteSize < 1) {
       throw const AudioApiException(409, 'file_changed', 'The selected file changed while it was being read.');
     }
-    final digest = await completer.future;
     return AudioLocalUpload(
       file: file,
       byteSize: byteSize,
@@ -478,15 +486,17 @@ class AudioApiService {
     var request = _supabase.from(SparrowConstants.tableAudioAssets)
         .select(listColumns)
         .eq('status', 'ready')
-        .eq('visibility', 'everyone')
-        .order('created_at', ascending: false);
+        .eq('visibility', 'everyone');
     // Remove PostgREST pattern/filter punctuation rather than interpolating
-    // arbitrary user input into an .or() expression.
+    // arbitrary user input into an .or() expression. Filters must be added
+    // before order/range transform the request builder type.
     final search = query.trim().replaceAll(RegExp(r'[%_,()\\.]'), ' ').trim();
     if (search.isNotEmpty) {
       request = request.or('title.ilike.%$search%,original_name.ilike.%$search%');
     }
-    final response = await request.range(offset, offset + limit - 1);
+    final response = await request
+        .order('created_at', ascending: false)
+        .range(offset, offset + limit - 1);
     final assets = <AudioAsset>[];
     for (final row in response) {
       try {
@@ -681,14 +691,10 @@ class AudioApiService {
       throw const AudioApiException(409, 'size_mismatch', 'The WAV size did not match its render metadata.');
     }
 
-    final digestCompleter = Completer<String>();
-    final hash = sha256.startChunkedConversion((digest) {
-      if (!digestCompleter.isCompleted) digestCompleter.complete(digest.toString());
-    });
-    var hashClosed = false;
+    final hash = AudioSha256();
     var total = 0;
     try {
-      await for (final chunk in response.content) {
+      await for (final List<int> chunk in response.stream) {
         total += chunk.length;
         if (total > maxBytes || total > asset.byteSize) {
           throw const AudioApiException(413, 'size_mismatch', 'The WAV exceeded its verified size limit.');
@@ -699,14 +705,16 @@ class AudioApiService {
       if (total != asset.byteSize) {
         throw const AudioApiException(409, 'incomplete_download', 'The WAV download was incomplete.');
       }
-      hash.close();
-      hashClosed = true;
-      final digest = await digestCompleter.future;
+      final digest = await hash.close();
       if (digest != expectedHash) {
-        throw const AudioApiException(409, 'checksum_mismatch', 'The WAV checksum did not match. Delete it and retry.');
+        throw const AudioApiException(409, 'checksum_mismatch', 'The WAV checksum did not match. Retry the download.');
       }
     } finally {
-      if (!hashClosed) hash.close();
+      try {
+        await hash.close();
+      } catch (_) {
+        // Preserve a download, size, or checksum error from the try block.
+      }
     }
   }
 
