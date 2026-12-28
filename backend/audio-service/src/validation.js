@@ -124,16 +124,29 @@ export function assertRenderBudget(settings, config) {
   }
 }
 
-export function parseSupabaseMediaReference(value, userId) {
+export function validateReelTrim(body, config) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('A JSON body is required.');
+  const outputObjectId = assertUuid(body.outputObjectId, 'output object id');
+  const { startMs, endMs } = body;
+  const maxDurationMs = config.maxReelDurationSeconds * 1000;
+  if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
+      startMs < 0 || endMs <= startMs || endMs - startMs < 100 ||
+      endMs - startMs > maxDurationMs) {
+    throw invalid(`The trim range must be 100 ms to ${config.maxReelDurationSeconds} seconds.`, 'invalid_range');
+  }
+  return Object.freeze({ outputObjectId, startMs, endMs });
+}
+
+export function parseSupabaseMediaReference(value, userId, action = 'extract audio') {
   if (typeof value !== 'string') throw invalid('A Sparrow media reference is required.');
   const match = /^supabase:\/\/(posts|reels|stories)\/([0-9a-f-]+)\/([0-9a-f-]+)\/([0-9a-f-]+)$/i.exec(value);
-  if (!match) throw invalid('Only current private Sparrow video references can be extracted.');
+  if (!match) throw invalid(`Only current private Sparrow video references can be used to ${action}.`);
   const [, bucket, ownerId, parentId, objectId] = match;
   for (const [label, id] of [['owner', ownerId], ['parent', parentId], ['object', objectId]]) {
     assertUuid(id, label);
   }
   if (ownerId.toLowerCase() !== userId.toLowerCase()) {
-    throw new HttpError(403, 'not_media_owner', 'You can extract audio only from your own media.');
+    throw new HttpError(403, 'not_media_owner', `You can ${action} only from your own media.`);
   }
   return { bucket, ownerId, parentId, objectId, path: `${ownerId}/${parentId}/${objectId}` };
 }

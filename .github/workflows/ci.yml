@@ -62,7 +62,9 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: supabase/tests/package-lock.json
+          cache-dependency-path: |
+            supabase/tests/package-lock.json
+            backend/audio-service/package-lock.json
 
       - name: Test Supabase RLS, feed, and conversation APIs
         run: |
@@ -70,6 +72,14 @@ jobs:
           npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
           npm test --prefix supabase/tests
           python3 -m unittest discover -s ops/ci/tests -p 'test_*.py' -v
+
+      - name: Test private audio and Reel media service
+        run: |
+          set -euo pipefail
+          npm ci --prefix backend/audio-service --ignore-scripts --no-audit --no-fund
+          npm test --prefix backend/audio-service
+          npm run check --prefix backend/audio-service
+          npm run test:media-smoke --prefix backend/audio-service
 
       - name: Verify the committed lockfile after diagnostic analysis and tests
         run: |

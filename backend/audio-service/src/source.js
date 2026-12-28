@@ -1,4 +1,5 @@
 import { createWriteStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { HttpError } from './http.js';
@@ -41,7 +42,9 @@ export async function verifyExtractionSource(client, userId, body) {
   return reference;
 }
 
-export async function downloadSupabaseSource(client, config, reference, destination) {
+export async function downloadSupabaseSource(client, config, reference, destination, options = {}) {
+  const maxBytes = options.maxBytes ?? config.maxUploadBytes;
+  const sizeErrorCode = options.sizeErrorCode ?? 'audio_too_large';
   const { data, error } = await client.storage.from(reference.bucket).createSignedUrl(reference.path, 300);
   if (error || !data?.signedUrl) {
     throw new HttpError(403, 'source_not_authorized', 'The source media is not available to this account.');
@@ -72,15 +75,15 @@ export async function downloadSupabaseSource(client, config, reference, destinat
     throw new HttpError(502, 'source_download_failed', 'The source media could not be downloaded.');
   }
   const declared = Number(response.headers.get('content-length') ?? 0);
-  if (declared > config.maxUploadBytes) {
-    throw new HttpError(413, 'audio_too_large', 'The source media exceeds the size limit.');
+  if (declared > maxBytes) {
+    throw new HttpError(413, sizeErrorCode, 'The source media exceeds the size limit.');
   }
   let total = 0;
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
       total += chunk.length;
-      if (total > config.maxUploadBytes) {
-        callback(new HttpError(413, 'audio_too_large', 'The source media exceeds the size limit.'));
+      if (total > maxBytes) {
+        callback(new HttpError(413, sizeErrorCode, 'The source media exceeds the size limit.'));
         return;
       }
       callback(null, chunk);
@@ -96,4 +99,26 @@ export async function downloadSupabaseSource(client, config, reference, destinat
     throw new HttpError(502, 'source_download_failed', 'The source media size did not match.');
   }
   return total;
+}
+
+/// Uploads through the bearer user's Storage client so bucket RLS remains the
+/// final authorization boundary. The bounded MP4 is buffered only after its
+/// size has been checked; service-role Storage credentials are never used.
+export async function uploadSupabaseTrim(client, reference, file) {
+  const bytes = await readFile(file);
+  if (bytes.length === 0) {
+    throw new HttpError(409, 'empty_trim', 'FFmpeg produced an empty video.');
+  }
+  const { data, error } = await client.storage.from(reference.bucket).upload(
+    reference.path,
+    bytes,
+    { contentType: 'video/mp4', upsert: false },
+  );
+  if (error) {
+    throw new HttpError(403, 'trim_upload_denied', 'The trimmed video upload was not authorized.');
+  }
+  if (data?.path !== reference.path) {
+    throw new HttpError(502, 'trim_upload_unconfirmed', 'Storage did not confirm the trimmed video path.');
+  }
+  return bytes.length;
 }

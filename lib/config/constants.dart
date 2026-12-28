@@ -125,8 +125,10 @@ class SparrowConstants {
   static const String chirpTypeCarousel = 'carousel';
   static const String chirpTypeVideo = 'video';
 
-  // Reel settings
+  // Reel settings. Longer sources may be trimmed, but published output and
+  // the private FFmpeg route independently enforce the 90-second limit.
   static const int maxReelDurationSeconds = 90;
+  static const int maxReelSourceDurationSeconds = 600;
   static const int maxStoryDurationSeconds = 15;
 
   // Pagination

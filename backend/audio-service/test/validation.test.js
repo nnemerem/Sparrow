@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.js';
-import { buildAudioFilter } from '../src/media.js';
+import { buildAudioFilter, buildVideoFilter } from '../src/media.js';
 import {
   assertRenderBudget,
   cleanFileName,
   parseSupabaseMediaReference,
+  validateReelTrim,
   validateRenderSettings,
   validateSha256,
   validateUpload,
@@ -43,6 +44,14 @@ test('configuration names missing variables without revealing values', () => {
     return true;
   });
   assert.throws(() => loadConfig({ ...env, R2_ACCOUNT_ID: 'bad' }), /R2_ACCOUNT_ID/);
+  assert.throws(
+    () => loadConfig({ ...env, MAX_REEL_BYTES: String(101 * 1024 * 1024) }),
+    /MAX_REEL_BYTES|integer from/,
+  );
+  assert.throws(
+    () => loadConfig({ ...env, MAX_REEL_DURATION_SECONDS: '91' }),
+    /integer from/,
+  );
 });
 
 test('upload validation matches extension and canonical MIME', () => {
@@ -103,6 +112,33 @@ test('media references are exact, private, and owner-scoped', () => {
   assert.throws(() => parseSupabaseMediaReference(reference, '123e4567-e89b-42d3-a456-426614174999'), /own media/);
   assert.throws(() => parseSupabaseMediaReference('https://example.com/video.mp4', userId), /private Sparrow/);
   assert.throws(() => parseSupabaseMediaReference(`supabase://reels/${userId}/${parentId}/../${objectId}`, userId), /private Sparrow/);
+});
+
+test('Reel trim ranges are bounded and output paths are independent UUIDs', () => {
+  const body = {
+    mediaReference: `supabase://reels/${userId}/${parentId}/${objectId}`,
+    outputObjectId: '123e4567-e89b-42d3-a456-426614174003',
+    startMs: 1000,
+    endMs: 5000,
+  };
+  assert.deepEqual(validateReelTrim(body, config), {
+    outputObjectId: body.outputObjectId,
+    startMs: 1000,
+    endMs: 5000,
+  });
+  assert.throws(() => validateReelTrim({ ...body, startMs: -1 }, config), /trim range/);
+  assert.throws(() => validateReelTrim({ ...body, endMs: 1050 }, config), /100 ms/);
+  assert.throws(() => validateReelTrim({ ...body, endMs: 92000 }, config), /90 seconds/);
+  assert.throws(() => validateReelTrim({ ...body, outputObjectId: '../escape' }, config), /valid output object id/);
+});
+
+test('video filter resets timestamps, bounds dimensions, and uses compatible pixels', () => {
+  const filter = buildVideoFilter();
+  assert.match(filter, /setpts=PTS-STARTPTS/);
+  assert.match(filter, /min\(1080,iw\)/);
+  assert.match(filter, /min\(1920,ih\)/);
+  assert.match(filter, /force_divisible_by=2/);
+  assert.match(filter, /format=yuv420p/);
 });
 
 test('SHA-256 must be lowercase hex', () => {

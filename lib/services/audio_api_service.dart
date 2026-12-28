@@ -11,11 +11,13 @@ import '../config/constants.dart';
 import '../core/models/audio/audio_asset.dart';
 import '../core/models/audio/audio_project.dart';
 import '../core/models/audio/audio_render.dart';
+import '../core/models/reel_trim.dart';
 import '../core/utils/feed_pagination.dart';
 import '../features/audio/audio_catalog_page.dart';
 import '../features/audio/audio_catalog_pagination.dart';
 import 'audio/audio_export_saver.dart';
 import 'audio/audio_sha256.dart';
+import 'media_service.dart';
 
 class AudioApiException implements Exception {
   final int statusCode;
@@ -467,6 +469,74 @@ class AudioApiService {
       await Future<void>.delayed(const Duration(seconds: 2));
     }
     throw const AudioApiException(408, 'render_timeout', 'Render status timed out. Check the job again shortly.');
+  }
+
+  /// Trims an owner-staged private Reel through the authenticated FFmpeg
+  /// service. The output path is caller-generated so cleanup never depends on
+  /// an arbitrary URL or path returned by the service.
+  Future<ReelTrimmedMedia> trimReelVideo({
+    required String sourceReference,
+    required String outputPath,
+    required int startMs,
+    required int endMs,
+  }) async {
+    final range = ReelTrimRange.milliseconds(startMs, endMs);
+    final userId = _userId;
+    if (userId == null) {
+      throw const AudioApiException(
+        401,
+        'authentication_required',
+        'Sign in to trim a Reel.',
+      );
+    }
+    MediaService.validateUploadPath(
+      bucket: SparrowConstants.bucketReels,
+      path: outputPath,
+      ownerId: userId,
+    );
+    final source = MediaService.parseObjectReference(sourceReference);
+    final sourceParts = source?.path.split('/');
+    final outputParts = outputPath.split('/');
+    if (source == null || source.bucket != SparrowConstants.bucketReels ||
+        sourceParts == null || sourceParts.length != 3 || sourceParts[0] != userId ||
+        sourceParts[1] != outputParts[1] || source.path == outputPath) {
+      throw ArgumentError('The source and trimmed output must belong to the same Reel.');
+    }
+
+    try {
+      final response = await _request(
+        'POST',
+        '/v1/reels/trims',
+        body: {
+          'mediaReference': sourceReference,
+          'outputObjectId': outputParts.last,
+          'startMs': range.startMs,
+          'endMs': range.endMs,
+        },
+        timeout: const Duration(minutes: 15),
+        expectedStatus: const [201],
+      );
+      return ReelTrimmedMedia.fromJson(
+        _jsonMap(response),
+        expectedPath: outputPath,
+      );
+    } on AudioApiException catch (error) {
+      if (error.code == 'audio_not_configured') {
+        throw const AudioApiException(
+          503,
+          'media_not_configured',
+          'Reel trimming needs an HTTPS media-service URL. Ask the maintainer to configure AUDIO_API_URL.',
+        );
+      }
+      if (error.statusCode == 401 && error.code == 'authentication_required') {
+        throw const AudioApiException(
+          401,
+          'authentication_required',
+          'Sign in to trim a Reel.',
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<List<AudioAsset>> listMyAssets({int limit = 100}) async {

@@ -108,6 +108,52 @@ export function createMediaTools(config) {
       ]);
     },
 
+    async probeVideo(file, maxDurationSeconds = config.maxReelSourceDurationSeconds) {
+      let output = '';
+      await runTool(config.ffprobePath, [
+        '-v', 'error',
+        '-show_entries', 'format=duration,format_name:stream=codec_type,codec_name,width,height,pix_fmt',
+        '-of', 'json', file,
+      ], (chunk) => { output += chunk.toString('utf8'); });
+      let parsed;
+      try {
+        parsed = JSON.parse(output);
+      } catch {
+        throw new MediaProcessError('FFprobe returned invalid video metadata.', 'invalid_video');
+      }
+      const video = parsed.streams?.find((candidate) => candidate.codec_type === 'video');
+      const audio = parsed.streams?.find((candidate) => candidate.codec_type === 'audio');
+      const seconds = Number(parsed.format?.duration);
+      const formatName = parsed.format?.format_name ?? '';
+      if (!video || !Number.isFinite(seconds) || seconds <= 0 || seconds > maxDurationSeconds ||
+          !Number.isInteger(video.width) || video.width < 2 || video.width > 7680 ||
+          !Number.isInteger(video.height) || video.height < 2 || video.height > 4320 ||
+          !/mov|mp4|m4a|3gp|3g2|mj2/.test(formatName)) {
+        throw new MediaProcessError('The file is not a supported MP4/QuickTime video or exceeds the duration limit.', 'invalid_video');
+      }
+      return {
+        durationMs: Math.max(1, Math.round(seconds * 1000)),
+        width: video.width,
+        height: video.height,
+        codecName: video.codec_name,
+        pixelFormat: video.pix_fmt,
+        audioCodecName: audio?.codec_name,
+        formatName,
+      };
+    },
+
+    async trimVideo(input, output, startMs, endMs) {
+      await runTool(config.ffmpegPath, [
+        '-nostdin', '-v', 'error', '-y', '-i', input,
+        '-ss', (startMs / 1000).toFixed(3), '-t', ((endMs - startMs) / 1000).toFixed(3),
+        '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', buildVideoFilter(), '-af', 'asetpts=PTS-STARTPTS,aresample=48000',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+        '-map_metadata', '-1', '-map_chapters', '-1', output,
+      ]);
+    },
+
     async render(input, output, settings, sourceChannels) {
       await runTool(config.ffmpegPath, [
         '-nostdin', '-v', 'error', '-y', '-i', input,
@@ -120,6 +166,10 @@ export function createMediaTools(config) {
       return analyzeWaveform(config, input, durationMs, bucketTarget);
     },
   });
+}
+
+export function buildVideoFilter() {
+  return "setpts=PTS-STARTPTS,scale='min(1080,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p";
 }
 
 export function buildAudioFilter(settings, sourceChannels) {

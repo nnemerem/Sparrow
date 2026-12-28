@@ -19,6 +19,10 @@ RUN ffmpeg -hide_banner -filters | grep -q rubberband \
     && ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of json /tmp/sparrow-dsp-smoke.wav \
     && rm /tmp/sparrow-dsp-smoke.wav
 
+# Exercise the exact Reel trim/probe implementation with and without audio.
+# Image builds fail rather than deploying an unverified video filter chain.
+RUN node src/reel_trim_smoke.js
+
 ENV NODE_ENV=production \
     PORT=8080
 EXPOSE 8080

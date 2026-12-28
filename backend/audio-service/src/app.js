@@ -6,9 +6,13 @@ import express from 'express';
 import { ConcurrencyLimiter } from './concurrency.js';
 import { hashFile } from './file.js';
 import { HttpError, asyncRoute, bearerToken, cors, errorHandler, requestContext } from './http.js';
-import { createMediaTools } from './media.js';
+import { createMediaTools, MediaProcessError } from './media.js';
 import { createR2Storage } from './storage.js';
-import { downloadSupabaseSource, verifyExtractionSource } from './source.js';
+import {
+  downloadSupabaseSource,
+  uploadSupabaseTrim,
+  verifyExtractionSource,
+} from './source.js';
 import {
   authenticate,
   canReadAudio,
@@ -24,8 +28,10 @@ import {
   assertUuid,
   cleanFileName,
   parentTypes,
+  parseSupabaseMediaReference,
   publicAsset,
   publicJob,
+  validateReelTrim,
   validateRenderSettings,
   validateSha256,
   validateUpload,
@@ -37,6 +43,34 @@ async function temporaryDirectory(task) {
     return await task(directory);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function probeReelVideo(media, file, maxDurationSeconds, output = false) {
+  try {
+    return await media.probeVideo(file, maxDurationSeconds);
+  } catch (error) {
+    if (error instanceof MediaProcessError) {
+      throw new HttpError(
+        output ? 409 : 415,
+        output ? 'invalid_trim_output' : 'invalid_video',
+        output
+          ? 'The processed video did not match the MP4 output contract.'
+          : 'Choose a valid MP4/QuickTime video inside the source duration limit.',
+      );
+    }
+    throw error;
+  }
+}
+
+async function trimReelVideo(media, source, output, startMs, endMs) {
+  try {
+    await media.trimVideo(source, output, startMs, endMs);
+  } catch (error) {
+    if (error instanceof MediaProcessError) {
+      throw new HttpError(422, 'trim_failed', 'The selected video range could not be exported. Try another range or format.');
+    }
+    throw error;
   }
 }
 
@@ -55,6 +89,7 @@ export function createAudioApp({
   service = createServiceClient(config),
   userClientFactory = createUserClient,
   limiter = new ConcurrencyLimiter(config.renderConcurrency),
+  sourceDownloader = downloadSupabaseSource,
   logger = console,
 }) {
   const app = express();
@@ -270,6 +305,76 @@ export function createAudioApp({
       }
     }));
     res.status(201).json({ asset: result });
+  }));
+
+  app.post('/v1/reels/trims', asyncRoute(async (req, res) => {
+    const userId = req.audioUser.id;
+    const reference = parseSupabaseMediaReference(req.body?.mediaReference, userId, 'trim videos');
+    if (reference.bucket !== 'reels') {
+      throw new HttpError(400, 'invalid_source', 'Only a private Reel video can be trimmed.');
+    }
+    const range = validateReelTrim(req.body, config);
+    if (range.outputObjectId === reference.objectId.toLowerCase()) {
+      throw new HttpError(400, 'invalid_output', 'The trimmed object must have a new path.');
+    }
+    const outputReference = Object.freeze({
+      bucket: 'reels',
+      path: `${reference.ownerId}/${reference.parentId}/${range.outputObjectId}`,
+    });
+
+    const mediaResult = await limiter.run(() => temporaryDirectory(async (directory) => {
+      const source = join(directory, 'source.video');
+      const output = join(directory, 'trimmed.mp4');
+      await sourceDownloader(req.audioClient, config, reference, source, {
+        maxBytes: config.maxReelBytes,
+        sizeErrorCode: 'reel_too_large',
+      });
+      const sourceProbe = await probeReelVideo(media, source, config.maxReelSourceDurationSeconds);
+      // Player and container clocks can differ by a few milliseconds. Clamp
+      // only that small tail difference; larger ranges are rejected outright.
+      if (range.startMs >= sourceProbe.durationMs || range.endMs > sourceProbe.durationMs + 100) {
+        throw new HttpError(400, 'invalid_range', 'The trim range must be inside the source video.');
+      }
+      const endMs = Math.min(range.endMs, sourceProbe.durationMs);
+      const expectedDurationMs = endMs - range.startMs;
+      if (expectedDurationMs < 100) {
+        throw new HttpError(400, 'invalid_range', 'The trim range must be at least 100 ms.');
+      }
+
+      await trimReelVideo(media, source, output, range.startMs, endMs);
+      const outputProbe = await probeReelVideo(media, output, config.maxReelSourceDurationSeconds, true);
+      const maxOutputMs = config.maxReelDurationSeconds * 1000 + 250;
+      if (outputProbe.codecName !== 'h264' || outputProbe.pixelFormat !== 'yuv420p' ||
+          !outputProbe.formatName.includes('mp4') ||
+          (outputProbe.audioCodecName && outputProbe.audioCodecName !== 'aac') ||
+          outputProbe.width % 2 !== 0 || outputProbe.height % 2 !== 0 ||
+          outputProbe.width > 1080 || outputProbe.height > 1920) {
+        throw new HttpError(409, 'invalid_trim_output', 'The processed video did not match the MP4 output contract.');
+      }
+      if (outputProbe.durationMs > maxOutputMs ||
+          Math.abs(outputProbe.durationMs - expectedDurationMs) > 500) {
+        throw new HttpError(409, 'trim_duration_mismatch', 'The processed video duration did not match the selected range.');
+      }
+      const outputStat = await stat(output);
+      if (outputStat.size < 1 || outputStat.size > config.maxReelBytes) {
+        throw new HttpError(413, 'reel_too_large', 'The trimmed video exceeds the configured Reel size limit.');
+      }
+      const sha256 = await hashFile(output);
+      const byteSize = await uploadSupabaseTrim(req.audioClient, outputReference, output);
+      if (byteSize !== outputStat.size) {
+        throw new HttpError(409, 'size_mismatch', 'The uploaded video size did not match the processed file.');
+      }
+      return {
+        bucket: outputReference.bucket,
+        path: outputReference.path,
+        reference: `supabase://${outputReference.bucket}/${outputReference.path}`,
+        mimeType: 'video/mp4',
+        byteSize,
+        sha256,
+        durationMs: outputProbe.durationMs,
+      };
+    }));
+    res.status(201).json({ media: mediaResult });
   }));
 
   app.delete('/v1/audio/assets/:assetId', asyncRoute(async (req, res) => {

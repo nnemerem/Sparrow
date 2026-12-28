@@ -12,6 +12,7 @@ import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/core/models/audio/audio_asset.dart';
+import 'package:sparrow/core/models/reel_trim.dart';
 import 'package:sparrow/features/audio/audio_catalog_store.dart';
 import 'package:sparrow/features/audio/widgets/community_sound_picker.dart';
 import 'package:sparrow/features/editor/audio_player_widget.dart';
@@ -50,6 +51,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   double _trimStart = 0.0;
   double _trimEnd = 1.0;
   bool _isEditing = false;
+  bool _isSeekingPreview = false;
 
   @override
   void initState() {
@@ -70,6 +72,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     _descriptionController.dispose();
     _musicController.dispose();
     _musicArtistController.dispose();
+    _controller?.removeListener(_handlePreviewTick);
     _controller?.dispose();
     super.dispose();
   }
@@ -78,19 +81,20 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     try {
       final XFile? video = await _picker.pickVideo(
         source: ImageSource.gallery,
-        maxDuration: const Duration(seconds: SparrowConstants.maxReelDurationSeconds),
+        maxDuration: const Duration(seconds: SparrowConstants.maxReelSourceDurationSeconds),
       );
 
       if (video != null) {
         final file = File(video.path);
         final duration = await _getVideoDuration(file);
 
-        if (duration.inSeconds > SparrowConstants.maxReelDurationSeconds) {
+        if (duration.inMilliseconds < 100 ||
+            duration.inMilliseconds > SparrowConstants.maxReelSourceDurationSeconds * 1000) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'Video must be ${SparrowConstants.maxReelDurationSeconds} seconds or less',
+                  'Choose a video from 100 ms to ${SparrowConstants.maxReelSourceDurationSeconds ~/ 60} minutes, then trim it to ${SparrowConstants.maxReelDurationSeconds} seconds or less.',
                 ),
                 backgroundColor: SparrowColors.error,
                 behavior: SnackBarBehavior.floating,
@@ -100,13 +104,18 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           return;
         }
 
+        final maxOutputMs = SparrowConstants.maxReelDurationSeconds * 1000;
+        final initialEndMs = duration.inMilliseconds < maxOutputMs
+            ? duration.inMilliseconds
+            : maxOutputMs;
         setState(() {
           _selectedVideo = file;
           _selectedCover = null;
           _isInitialized = false;
           _videoDuration = duration;
           _trimStart = 0.0;
-          _trimEnd = 1.0;
+          _trimEnd = initialEndMs / duration.inMilliseconds;
+          _isEditing = false;
         });
 
         _initializeController(file);
@@ -135,17 +144,70 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   }
 
   void _initializeController(File file) {
+    _controller?.removeListener(_handlePreviewTick);
     _controller?.dispose();
     final controller = VideoPlayerController.file(file);
     _controller = controller;
     _isInitialized = false;
+    _isSeekingPreview = false;
     controller.initialize().then((_) {
       if (mounted && identical(_controller, controller)) {
         setState(() => _isInitialized = true);
-        controller.setLooping(true);
-        controller.play();
+        controller.setLooping(false);
+        controller.addListener(_handlePreviewTick);
+        unawaited(_restartPreviewAtStart());
+      }
+    }).catchError((_) {
+      if (mounted && identical(_controller, controller)) {
+        setState(() => _isInitialized = false);
       }
     });
+  }
+
+  int get _trimStartMs => (_videoDuration.inMilliseconds * _trimStart).round();
+  int get _trimEndMs => (_videoDuration.inMilliseconds * _trimEnd).round();
+  Duration get _trimSelectionDuration {
+    final milliseconds = _trimEndMs - _trimStartMs;
+    return Duration(milliseconds: milliseconds < 0 ? 0 : milliseconds);
+  }
+  bool get _hasFullRangeSelection =>
+      _trimStartMs == 0 && _trimEndMs == _videoDuration.inMilliseconds;
+  bool get _hasValidTrimSelection {
+    final durationMs = _trimEndMs - _trimStartMs;
+    return _trimStartMs >= 0 &&
+        _trimEndMs <= _videoDuration.inMilliseconds &&
+        durationMs >= 100 &&
+        durationMs <= SparrowConstants.maxReelDurationSeconds * 1000;
+  }
+
+  ReelTrimRange _selectedTrimRange() =>
+      ReelTrimRange.milliseconds(_trimStartMs, _trimEndMs);
+
+  void _handlePreviewTick() {
+    final controller = _controller;
+    if (!_isInitialized || _isSeekingPreview || controller == null ||
+        !controller.value.isInitialized || _trimEndMs <= _trimStartMs) return;
+    final positionMs = controller.value.position.inMilliseconds;
+    if (positionMs < _trimStartMs || positionMs >= _trimEndMs) {
+      unawaited(_restartPreviewAtStart());
+    }
+  }
+
+  Future<void> _restartPreviewAtStart() async {
+    final controller = _controller;
+    if (_isSeekingPreview || controller == null || !controller.value.isInitialized ||
+        _trimEndMs <= _trimStartMs) return;
+    _isSeekingPreview = true;
+    try {
+      await controller.seekTo(Duration(milliseconds: _trimStartMs));
+      if (mounted && identical(_controller, controller) && !_isPosting) {
+        await controller.play();
+      }
+    } catch (_) {
+      // A disposed/replaced player must not break editing or publishing.
+    } finally {
+      _isSeekingPreview = false;
+    }
   }
 
   Future<void> _pickCover() async {
@@ -174,10 +236,15 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     setState(() {
       _selectedVideo = null;
       _selectedCover = null;
+      _controller?.removeListener(_handlePreviewTick);
       _controller?.dispose();
       _controller = null;
       _isInitialized = false;
+      _isSeekingPreview = false;
       _videoDuration = Duration.zero;
+      _trimStart = 0.0;
+      _trimEnd = 1.0;
+      _isEditing = false;
     });
   }
 
@@ -348,10 +415,25 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       return;
     }
 
+    final ReelTrimRange trimRange;
+    try {
+      trimRange = _selectedTrimRange();
+    } on ArgumentError catch (error) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message.toString()),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isPosting = true;
       _uploadStage = 'Uploading video…';
     });
+    unawaited(_controller?.pause());
 
     final uploaded = <UploadedMedia>[];
     var parentCreated = false;
@@ -362,15 +444,35 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         throw StateError('Sign in before sharing a reel.');
       }
       final reelId = const Uuid().v4();
-      final videoBytes = await _selectedVideo!.readAsBytes();
-      final video = await SupabaseService().uploadMedia(
+      final sourceBytes = await _selectedVideo!.readAsBytes();
+      final source = await SupabaseService().uploadMedia(
         bucket: SparrowConstants.bucketReels,
         path: '$currentUserId/$reelId/${const Uuid().v4()}',
-        bytes: videoBytes,
+        bytes: sourceBytes,
       );
-      uploaded.add(video);
-      if (video.spec.kind != MediaUploadKind.video) {
+      uploaded.add(source);
+      if (source.spec.kind != MediaUploadKind.video) {
         throw const MediaValidationException('A reel requires a video file.');
+      }
+
+      var video = source;
+      var outputDuration = _videoDuration;
+      if (!trimRange.covers(_videoDuration)) {
+        if (mounted) setState(() => _uploadStage = 'Trimming and exporting video…');
+        final outputPath = '$currentUserId/$reelId/${const Uuid().v4()}';
+        final trimmed = await _audioApi.trimReelVideo(
+          sourceReference: source.reference,
+          outputPath: outputPath,
+          startMs: trimRange.startMs,
+          endMs: trimRange.endMs,
+        );
+        // Track the output before deleting the source so every failure before
+        // the parent write attempts to clean up both objects.
+        uploaded.add(trimmed.media);
+        await SupabaseService().deleteFile(source.bucket, source.path);
+        uploaded.remove(source);
+        video = trimmed.media;
+        outputDuration = Duration(milliseconds: trimmed.durationMs);
       }
 
       UploadedMedia? cover;
@@ -404,7 +506,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         'music_artist': _musicArtistController.text.trim().isEmpty
             ? null
             : _musicArtistController.text.trim(),
-        'duration_seconds': _videoDuration.inSeconds,
+        'duration_seconds': outputDuration.inSeconds < 1 ? 1 : outputDuration.inSeconds,
         'created_at': DateTime.now().toIso8601String(),
       });
       parentCreated = true;
@@ -420,7 +522,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
               : 'The reel was published, but the screen could not close cleanly.')
           : parentWriteAttempted
               ? 'The reel insert result was not confirmed. Tap “Check status” to avoid creating a duplicate.'
-              : 'Failed to share reel. Check your connection and try again.';
+              : 'Failed to share reel. ${e is AudioApiException || e is MediaValidationException ? e.toString() : 'Check your connection and try again.'}';
       if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
@@ -594,7 +696,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                     borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusFull),
                   ),
                   child: Text(
-                    _formatDuration(_videoDuration),
+                    '${_formatDuration(_trimSelectionDuration)} selected',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
                   ),
                 ),
@@ -652,20 +754,40 @@ class _CreateReelScreenState extends State<CreateReelScreen>
               ),
               const SizedBox(height: 12),
 
-              // Trim button
-              if (!_isEditing)
+              // Trim button and an explicit statement of the export range.
+              if (!_isEditing) ...[
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: () => setState(() => _isEditing = true),
+                    onPressed: _isPosting ? null : () => setState(() => _isEditing = true),
                     icon: SvgPicture.asset('assets/icons/trim.svg', width: 20, height: 20),
-                    label: const Text('Trim Video'),
+                    label: Text(
+                      _hasFullRangeSelection
+                          ? 'Trim video'
+                          : 'Trim video · ${_formatDuration(_trimSelectionDuration)} selected',
+                    ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: BorderSide(color: SparrowColors.border),
                     ),
                   ),
                 ),
+                if (!_hasFullRangeSelection || !_hasValidTrimSelection)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      _hasValidTrimSelection
+                          ? 'Publishing ${_formatDuration(Duration(milliseconds: _trimStartMs))}–${_formatDuration(Duration(milliseconds: _trimEndMs))} of ${_formatDuration(_videoDuration)}. The exported MP4 contains only this range.'
+                          : 'Choose a range from 100 ms to ${SparrowConstants.maxReelDurationSeconds} seconds. The current selection cannot be exported.',
+                      style: TextStyle(
+                        color: _hasValidTrimSelection
+                            ? SparrowColors.textSecondary
+                            : SparrowColors.error,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
 
               // Trim controls
               if (_isEditing)
@@ -673,7 +795,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                   children: [
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: () => setState(() => _isEditing = false),
+                        onPressed: _isPosting ? null : () => setState(() => _isEditing = false),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: SparrowColors.surfaceVariant,
                         ),
@@ -858,6 +980,10 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   }
 
   Widget _buildTrimSlider() {
+    final preciseDivisions = (_videoDuration.inMilliseconds / 100).round();
+    final divisions = preciseDivisions < 100
+        ? 100
+        : preciseDivisions > 6000 ? 6000 : preciseDivisions;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -870,15 +996,15 @@ class _CreateReelScreenState extends State<CreateReelScreen>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                _formatDuration(Duration(milliseconds: (_videoDuration.inMilliseconds * _trimStart).round())),
+                _formatDuration(Duration(milliseconds: _trimStartMs)),
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
               Text(
-                _formatDuration(_videoDuration),
+                '${_formatDuration(_trimSelectionDuration)} selected',
                 style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
               ),
               Text(
-                _formatDuration(Duration(milliseconds: (_videoDuration.inMilliseconds * _trimEnd).round())),
+                _formatDuration(Duration(milliseconds: _trimEndMs)),
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
             ],
@@ -888,14 +1014,15 @@ class _CreateReelScreenState extends State<CreateReelScreen>
             values: RangeValues(_trimStart, _trimEnd),
             min: 0.0,
             max: 1.0,
-            divisions: 100,
+            divisions: divisions,
             activeColor: SparrowColors.primary,
             inactiveColor: SparrowColors.border,
-            onChanged: (values) {
+            onChanged: _isPosting ? null : (values) {
               setState(() {
                 _trimStart = values.start;
                 _trimEnd = values.end;
               });
+              unawaited(_restartPreviewAtStart());
             },
           ),
         ],
