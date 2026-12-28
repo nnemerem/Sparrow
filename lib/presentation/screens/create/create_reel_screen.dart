@@ -37,6 +37,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
 
   AudioLibraryEntry? _selectedSound;
   String? _publishedReelId;
+  String? _unconfirmedReelId;
   File? _selectedVideo;
   File? _selectedCover;
   VideoPlayerController? _controller;
@@ -169,7 +170,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
   }
 
   void _removeVideo() {
-    if (_isPosting || _publishedReelId != null) return;
+    if (_isPosting || _publishedReelId != null || _unconfirmedReelId != null) return;
     setState(() {
       _selectedVideo = null;
       _selectedCover = null;
@@ -272,8 +273,67 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     }
   }
 
+  Future<void> _checkUnconfirmedReel(String reelId) async {
+    if (!mounted) return;
+    setState(() {
+      _isPosting = true;
+      _uploadStage = 'Checking reel status…';
+    });
+    try {
+      final currentUserId = SupabaseService().currentUser?.id;
+      if (currentUserId == null) {
+        throw StateError('Sign in to check this reel.');
+      }
+      final row = await SupabaseService().client
+          .from(SparrowConstants.tableReels)
+          .select('id')
+          .eq('id', reelId)
+          .eq('user_id', currentUserId)
+          .maybeSingle();
+      if (!mounted) return;
+      if (row == null) {
+        _unconfirmedReelId = null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No matching reel was found. Review the draft and tap Share to retry.'),
+          ),
+        );
+        return;
+      }
+      _unconfirmedReelId = null;
+      _publishedReelId = reelId;
+    } catch (error) {
+      debugPrint('Reel status reconciliation failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('The reel status could not be confirmed. Check your profile before retrying; this draft will not create a duplicate.'),
+          ),
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _isPosting = false);
+    }
+
+    if (_selectedSound == null) {
+      _finishPublish();
+      return;
+    }
+    await _retrySoundAttachment();
+  }
+
   Future<void> _postReel() async {
+    final unconfirmedReelId = _unconfirmedReelId;
+    if (unconfirmedReelId != null) {
+      await _checkUnconfirmedReel(unconfirmedReelId);
+      return;
+    }
     if (_publishedReelId != null) {
+      if (_selectedSound == null) {
+        _finishPublish();
+        return;
+      }
       await _retrySoundAttachment();
       return;
     }
@@ -332,6 +392,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       // A lost response can hide a committed insert. Do not delete possibly
       // referenced media after the write has been attempted.
       parentWriteAttempted = true;
+      _unconfirmedReelId = reelId;
       await SupabaseService().client.from(SparrowConstants.tableReels).insert({
         'id': reelId,
         'user_id': currentUserId,
@@ -348,6 +409,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       });
       parentCreated = true;
       _publishedReelId = reelId;
+      _unconfirmedReelId = null;
       if (_selectedSound != null) await _attachSelectedSound(reelId);
       _finishPublish();
     } catch (e) {
@@ -356,7 +418,9 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           ? (_selectedSound != null
               ? 'The reel is published, but its sound is not attached yet. Tap “Retry sound” to try again.'
               : 'The reel was published, but the screen could not close cleanly.')
-          : 'Failed to share reel. Check your connection and try again.';
+          : parentWriteAttempted
+              ? 'The reel insert result was not confirmed. Tap “Check status” to avoid creating a duplicate.'
+              : 'Failed to share reel. Check your connection and try again.';
       if (!parentWriteAttempted && uploaded.isNotEmpty) {
         final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
         if (cleanupError != null) message = '$message\n$cleanupError';
@@ -401,7 +465,10 @@ class _CreateReelScreenState extends State<CreateReelScreen>
         ),
         actions: [
           TextButton(
-            onPressed: _isPosting || (_selectedVideo == null && _publishedReelId == null)
+            onPressed: _isPosting ||
+                    (_selectedVideo == null &&
+                        _publishedReelId == null &&
+                        _unconfirmedReelId == null)
                 ? null
                 : _postReel,
             child: _isPosting
@@ -411,7 +478,11 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
                 : Text(
-                    _publishedReelId != null ? 'Retry sound' : 'Share',
+                    _unconfirmedReelId != null
+                        ? 'Check status'
+                        : _publishedReelId != null
+                            ? (_selectedSound == null ? 'Finish' : 'Retry sound')
+                            : 'Share',
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Colors.white),
                   ),
           ),

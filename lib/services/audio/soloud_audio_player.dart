@@ -15,6 +15,7 @@ const int maxWebPreviewBytes = 64 * 1024 * 1024;
 /// for the app lifetime; signed URLs are never passed to SoLoud or persisted.
 class SoLoudAudioPlayer {
   static int _visualizationOwners = 0;
+  static Future<void>? _engineInitialization;
 
   final SoLoud _engine = SoLoud.instance;
   final http.Client _httpClient = http.Client();
@@ -80,7 +81,12 @@ class SoLoudAudioPlayer {
     final handle = _handle;
     if (handle == null || !_engine.isInitialized) return;
     try {
-      if (!_engine.getIsValidVoiceHandle(handle)) return;
+      if (!_engine.getIsValidVoiceHandle(handle)) {
+        // An invalid handle after a successful load represents a natural end
+        // (or a voice stopped by the engine), not a paused position to resume.
+        _positionMs = _duration.inMilliseconds;
+        return;
+      }
       _positionMs = _engine.getPosition(handle).inMilliseconds
           .clamp(0, _duration.inMilliseconds)
           .toInt();
@@ -91,15 +97,32 @@ class SoLoudAudioPlayer {
 
   Future<void> initialize() async {
     if (_disposed) throw StateError('The audio player is disposed.');
+
+    // SoLoud.init() reinitializes an already initialized engine. Serialize the
+    // check and init across all player instances so concurrent screens cannot
+    // tear down each other's sources.
+    final pending = _engineInitialization;
+    if (pending != null) await pending;
+    if (_disposed) throw StateError('The audio player is disposed.');
     if (!_engine.isInitialized) {
-      await _engine.init(
+      final initialization = _engine.init(
         sampleRate: 48000,
         bufferSize: 1024,
         channels: Channels.stereo,
         lowLatency: true,
         automaticCleanup: false,
       );
+      _engineInitialization = initialization;
+      try {
+        await initialization;
+      } finally {
+        if (identical(_engineInitialization, initialization)) {
+          _engineInitialization = null;
+        }
+      }
     }
+    // Disposal may have happened while the native engine was starting.
+    if (_disposed) throw StateError('The audio player is disposed.');
     if (!_visualizationOwner) {
       _engine.setVisualizationEnabled(
         true,
@@ -126,6 +149,9 @@ class SoLoudAudioPlayer {
     final generation = ++_generation;
     await _releaseSource();
     await initialize();
+    if (generation != _generation || _disposed) {
+      throw const AudioDownloadException('The audio load was cancelled.', statusCode: 499);
+    }
     final maxBytes = kIsWeb ? maxWebPreviewBytes : maxNativePreviewBytes;
     final downloaded = await downloadAudioForPlayback(
       url: playback.url,
@@ -231,25 +257,36 @@ class SoLoudAudioPlayer {
 
   Future<void> play() async {
     if (_source == null) throw StateError('Load audio before pressing play.');
+    _updatePosition();
     var handle = _handle;
     if (handle == null || !_engine.getIsValidVoiceHandle(handle)) {
-      if (_positionMs >= _duration.inMilliseconds) {
-        final start = _loopStartMs;
-        final end = _loopEndMs;
-        _positionMs = _loopEnabled && _validLoop(start, end) ? start! : 0;
-      }
+      // Invalid handles are ended/stopped voices. Restart rather than seeking
+      // a stale position on a newly created voice.
+      _positionMs = _restartPosition();
       handle = _startVoice(paused: false);
       _handle = handle;
-      await seekTo(_initialPosition());
+      await seekTo(_positionMs);
       return;
     }
+    if (_positionMs >= _duration.inMilliseconds) {
+      _positionMs = _restartPosition();
+      await seekTo(_positionMs);
+    }
     _engine.setPause(handle, false, fade: const Duration(milliseconds: 10));
+  }
+
+  int _restartPosition() {
+    final start = _loopStartMs;
+    final end = _loopEndMs;
+    return _loopEnabled && _validLoop(start, end) ? start! : 0;
   }
 
   Future<void> pause() async {
     final handle = _handle;
     if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
-      _positionMs = _engine.getPosition(handle).inMilliseconds;
+      _positionMs = _engine.getPosition(handle).inMilliseconds
+          .clamp(0, _duration.inMilliseconds)
+          .toInt();
       _engine.setPause(handle, true, fade: const Duration(milliseconds: 10));
     }
   }
@@ -340,18 +377,14 @@ class SoLoudAudioPlayer {
   void _applyChannelMode() {
     final handle = _handle;
     if (kIsWeb || handle == null || !_engine.getIsValidVoiceHandle(handle)) return;
-    switch (_channelMode) {
-      case AudioChannelMode.monoLeft:
-        _engine.setPan(handle, -1);
-      case AudioChannelMode.monoRight:
-        _engine.setPan(handle, 1);
-      case AudioChannelMode.stereo:
-      case AudioChannelMode.leftMinusRight:
-      case AudioChannelMode.mono:
-        // Exact downmix/difference filtering belongs to the offline renderer;
-        // center pan is not mislabeled as an exact mono conversion here.
-        _engine.setPan(handle, 0);
-    }
+    final pan = switch (_channelMode) {
+      AudioChannelMode.monoLeft => -1.0,
+      AudioChannelMode.monoRight => 1.0,
+      // Exact downmix/difference filtering belongs to the offline renderer;
+      // center pan is not mislabeled as an exact mono conversion here.
+      _ => 0.0,
+    };
+    _engine.setPan(handle, pan);
   }
 
   bool _validLoop(int? start, int? end) {

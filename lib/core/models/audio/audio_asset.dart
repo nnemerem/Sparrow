@@ -322,12 +322,16 @@ class AudioUploadTicket {
     final expiresIn = json['expiresIn'];
     final headers = json['requiredHeaders'];
     final contentType = headers is Map ? headers['Content-Type'] : null;
-    if (assetId is! String || uploadUrl is! String ||
-        expiresIn is! num || expiresIn <= 0 || contentType is! String) {
+    if (assetId is! String || assetId.isEmpty ||
+        uploadUrl is! String || uploadUrl.isEmpty ||
+        expiresIn is! num || !expiresIn.isFinite || expiresIn < 1 ||
+        expiresIn > 604800 || expiresIn != expiresIn.truncateToDouble() ||
+        contentType is! String || contentType.isEmpty) {
       throw const FormatException('Invalid audio upload ticket.');
     }
     final uri = Uri.tryParse(uploadUrl);
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.hasFragment) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty || uri.hasFragment) {
       throw const FormatException('Invalid audio upload URL.');
     }
     return AudioUploadTicket(

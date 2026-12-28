@@ -92,17 +92,19 @@ class AudioPlayerController extends ChangeNotifier {
     bool autoplay = false,
     bool persist = true,
   }) async {
+    if (_closed) return;
     if ((parentType == null) != (parentId == null)) {
       throw ArgumentError('parentType and parentId must be supplied together.');
     }
     final generation = await _beginLoad();
+    if (_closed || generation != _generation) return;
     try {
       final playback = await _api.getPlayback(
         asset.id,
         parentType: parentType,
         parentId: parentId,
       );
-      if (generation != _generation) return;
+      if (_closed || generation != _generation) return;
       await openPlayback(
         playback,
         autoplay: autoplay,
@@ -121,6 +123,7 @@ class AudioPlayerController extends ChangeNotifier {
     int? generation,
   }) async {
     final loadGeneration = generation ?? await _beginLoad();
+    if (_closed || loadGeneration != _generation) return;
     final asset = playback.asset;
     final duration = asset.durationMs ?? 0;
     if (duration <= 0) {
@@ -161,12 +164,12 @@ class AudioPlayerController extends ChangeNotifier {
         durationMs: duration,
         preferences: _preferences,
       );
-      if (loadGeneration != _generation) return;
-      await _player.load(playback, project);
+      if (_closed || loadGeneration != _generation) return;
+      final loadedDuration = await _player.load(playback, project);
       if (loadGeneration != _generation || _closed) return;
       _asset = asset;
       _project = project;
-      _durationMs = _player.duration.inMilliseconds;
+      _durationMs = loadedDuration.inMilliseconds;
       _positionMs = _player.positionMs;
       _visualizationEvents = _player.visualizationEvents;
       _loading = false;
@@ -176,7 +179,8 @@ class AudioPlayerController extends ChangeNotifier {
       _notify();
       if (persist && store != null && userId != null) {
         await _persistProject();
-        if (_preferences.reloadLastSong) {
+        if (!_closed && loadGeneration == _generation &&
+            _preferences.reloadLastSong) {
           await store.setLastAssetId(userId, asset.id);
         }
       }
@@ -191,6 +195,7 @@ class AudioPlayerController extends ChangeNotifier {
   }
 
   Future<int> _beginLoad() async {
+    if (_closed) return _generation;
     final generation = ++_generation;
     _renderGeneration++;
     _ticker?.cancel();
@@ -461,6 +466,9 @@ class AudioPlayerController extends ChangeNotifier {
     _notify();
     try {
       final playback = await _api.getPlayback(resultAssetId, download: true);
+      if (playback.asset.id != resultAssetId) {
+        throw const AudioApiException(409, 'render_asset_mismatch', 'The download does not match the completed render.');
+      }
       if (playback.asset.ownerId != userId) {
         throw const AudioApiException(403, 'not_audio_owner', 'You can save only your own rendered WAV files.');
       }
@@ -509,10 +517,11 @@ class AudioPlayerController extends ChangeNotifier {
 
   Future<void> stop() async {
     if (_closed) return;
-    _generation++;
+    final generation = ++_generation;
     _renderGeneration++;
     _ticker?.cancel();
     await _player.unload();
+    if (_closed || generation != _generation) return;
     _asset = null;
     _project = null;
     _visualizationEvents = null;
@@ -521,6 +530,7 @@ class AudioPlayerController extends ChangeNotifier {
     _playing = false;
     _loading = false;
     _rendering = false;
+    _error = null;
     _renderJob = null;
     _notify();
   }

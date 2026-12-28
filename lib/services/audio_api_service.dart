@@ -11,6 +11,7 @@ import '../config/constants.dart';
 import '../core/models/audio/audio_asset.dart';
 import '../core/models/audio/audio_project.dart';
 import '../core/models/audio/audio_render.dart';
+import 'audio/audio_export_saver.dart';
 import 'audio/audio_sha256.dart';
 
 class AudioApiException implements Exception {
@@ -65,6 +66,7 @@ class AudioApiService {
   final http.Client _client;
   final Map<String, _PlaybackCacheEntry> _playbackCache = {};
   int _cacheGeneration = 0;
+  String? _cacheAccount;
 
   AudioApiService._internal()
       : _baseUrlOverride = null,
@@ -357,6 +359,10 @@ class AudioApiService {
     }
     final purpose = download ? 'download' : 'preview';
     final userId = _userId;
+    if (_cacheAccount != userId) {
+      _cacheAccount = userId;
+      clearCache();
+    }
     final key = '$userId|$assetId|${parentType?.wireName}|$parentId|$purpose';
     final cached = _playbackCache[key];
     if (!forceRefresh && cached != null && _now.add(signedUrlRefreshSkew).isBefore(cached.expiresAt)) {
@@ -372,17 +378,25 @@ class AudioApiService {
     final url = payload['url'];
     final expiresIn = payload['expiresIn'];
     final rawAsset = payload['asset'];
-    if (url is! String || expiresIn is! num || expiresIn <= 0 || rawAsset is! Map<String, dynamic>) {
+    if (url is! String || url.isEmpty ||
+        expiresIn is! num || !expiresIn.isFinite || expiresIn < 1 ||
+        expiresIn > 604800 || expiresIn != expiresIn.truncateToDouble() ||
+        rawAsset is! Map<String, dynamic>) {
       throw const FormatException('Invalid playback response.');
     }
     final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.hasFragment) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty || uri.hasFragment) {
       throw const FormatException('Invalid signed playback URL.');
+    }
+    final asset = AudioAsset.fromJson(rawAsset);
+    if (asset.id != assetId) {
+      throw const FormatException('Playback asset does not match the request.');
     }
     final playback = AudioPlayback(
       url: url,
       expiresAt: _now.add(Duration(seconds: expiresIn.toInt())),
-      asset: AudioAsset.fromJson(rawAsset),
+      asset: asset,
     );
     if (generation != _cacheGeneration) {
       throw const AudioApiException(409, 'authorization_changed', 'Account access changed; retry playback.');
@@ -626,22 +640,21 @@ class AudioApiService {
     if (asset.byteSize < 1 || asset.byteSize > maxExportBytes) {
       throw const AudioApiException(413, 'export_too_large', 'The rendered WAV exceeds the 2 GB save limit.');
     }
-    final safeTitle = asset.title
+    final safeTitle = (fileName ?? asset.title)
         .replaceAll(RegExp(r'[^a-zA-Z0-9._-]+'), '-')
         .replaceAll(RegExp(r'-+'), '-')
         .trim();
     final baseName = safeTitle.isEmpty ? 'sparrow-render' : safeTitle;
-    final normalizedName = baseName.toLowerCase().endsWith('.wav')
+    final normalizedFileName = baseName.toLowerCase().endsWith('.wav')
         ? baseName
         : '$baseName.wav';
-    final normalizedFileName = fileName ?? normalizedName;
 
     if (FilePicker.supportsSaveFileFromStream) {
-      return FilePicker.saveFileFromStream(
+      return saveVerifiedWavWithStream(
+        playback: playback,
         fileName: normalizedFileName,
-        mimeType: 'audio/wav',
-        dialogTitle: 'Save rendered WAV',
-        data: _verifiedDownload(playback, maxBytes: maxExportBytes),
+        maxBytes: maxExportBytes,
+        client: _client,
       );
     }
 
@@ -655,6 +668,8 @@ class AudioApiService {
       );
     }
     final builder = BytesBuilder(copy: false);
+    // Legacy save has no destination stream yet. Keep this buffer bounded and
+    // do not open the dialog until size and SHA-256 verification has finished.
     await for (final chunk in _verifiedDownload(playback, maxBytes: legacyLimit)) {
       builder.add(chunk);
     }
@@ -666,6 +681,12 @@ class AudioApiService {
     );
   }
 
+  @visibleForTesting
+  Stream<Uint8List> verifiedDownloadForTest(
+    AudioPlayback playback, {
+    required int maxBytes,
+  }) => _verifiedDownload(playback, maxBytes: maxBytes);
+
   Stream<Uint8List> _verifiedDownload(
     AudioPlayback playback, {
     required int maxBytes,
@@ -673,7 +694,8 @@ class AudioApiService {
     final asset = playback.asset;
     final expectedHash = asset.sha256!;
     final uri = Uri.tryParse(playback.url);
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.hasFragment) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty || uri.hasFragment) {
       throw const AudioApiException(400, 'invalid_playback_url', 'The WAV download URL is invalid.');
     }
     final request = http.Request('GET', uri)

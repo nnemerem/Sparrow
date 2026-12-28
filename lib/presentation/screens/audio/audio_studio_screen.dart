@@ -73,6 +73,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
 
   Future<void> _initialize() async {
     await _projectStore.init();
+    if (!mounted) return;
     final userId = _userId;
     if (userId != null) {
       try {
@@ -81,15 +82,16 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
         // Display-name fallbacks remain usable if the profile request fails.
       }
     }
+    if (!mounted) return;
     await Future.wait([
       _refreshAssets(),
       _catalog.refresh(),
     ]);
     if (!mounted || userId == null) return;
     final preferences = await _projectStore.getPreferences(userId);
-    if (!preferences.reloadLastSong) return;
+    if (!mounted || !preferences.reloadLastSong) return;
     final lastAssetId = await _projectStore.getLastAssetId(userId);
-    if (lastAssetId == null) return;
+    if (!mounted || lastAssetId == null) return;
     for (final asset in _assets) {
       if (asset.id == lastAssetId && asset.isReady) {
         await _player.openAsset(asset);
@@ -99,6 +101,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
   }
 
   Future<void> _refreshAssets() async {
+    if (!mounted) return;
     final generation = ++_libraryGeneration;
     setState(() {
       _loadingAssets = true;
@@ -329,6 +332,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
       );
       if (confirmed != true) return;
     }
+    if (!mounted) return;
 
     setState(() => _sharingIds.add(asset.id));
     try {
@@ -411,7 +415,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     try {
       await _api.deleteAsset(asset.id);
       if (_player.currentAssetId == asset.id) await _player.stop();

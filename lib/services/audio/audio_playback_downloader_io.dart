@@ -23,7 +23,8 @@ Future<DownloadedAudio> downloadAudioForPlayback({
     );
   }
   final uri = Uri.tryParse(url);
-  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty || uri.hasFragment) {
     throw const AudioDownloadException('The playback URL is invalid.', statusCode: 400);
   }
 
