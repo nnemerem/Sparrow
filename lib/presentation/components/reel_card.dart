@@ -382,7 +382,6 @@ class _ReelCardState extends State<ReelCard> {
             right: 16,
             bottom: 120,
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
                 _ActionButton(
                   iconAsset: 'assets/icons/heart.svg',
@@ -432,7 +431,6 @@ class _ReelCardState extends State<ReelCard> {
             right: 100,
             bottom: 32,
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Profile row

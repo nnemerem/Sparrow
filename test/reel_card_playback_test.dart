@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/presentation/components/reel_card.dart';
@@ -27,9 +26,6 @@ class RecordingPlaybackController extends ReelPlaybackController {
 
   @override
   void setPlaybackSpeed(double speed) => calls.add('speed:$speed');
-
-  @override
-  void togglePlayPause() => calls.add('toggle');
 
   @override
   Future<void> dispose() async => calls.add('dispose');
@@ -97,15 +93,10 @@ void main() {
     ]);
     expect(controller.calls.where((call) => call.startsWith('load:')), hasLength(1));
 
-    final speedText = find.text('1.0×');
-    final speedLocation = tester.getCenter(speedText);
-    final hit = HitTestResult();
-    tester.binding.hitTestInView(hit, speedLocation, tester.view.viewId);
-    debugPrint('REEL_SPEED_RECT ${tester.getRect(speedText)}');
-    debugPrint('REEL_SPEED_HIT ${hit.path.map((entry) => entry.target.runtimeType).toList()}');
-    await tester.tap(speedText);
-    await tester.pump();
-    debugPrint('REEL_SPEED_CALLS ${controller.calls}');
+    await tester.tap(find.text('1.0×'));
+    // The card also handles double-tap, so single-tap callbacks resolve after
+    // the platform double-tap window rather than on a zero-duration pump.
+    await tester.pump(const Duration(milliseconds: 400));
     expect(controller.calls.last, 'speed:1.25');
 
     await tester.pumpWidget(host(cardFor(
