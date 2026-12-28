@@ -1,0 +1,243 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../core/models/audio/audio_asset.dart';
+import '../../core/models/audio/audio_project.dart';
+import '../../core/utils/reel_playback_state.dart';
+import '../audio_api_service.dart';
+import 'soloud_audio_player.dart';
+
+const int reelAudioDriftToleranceMs = 400;
+
+/// Owns the optional soundtrack for one Reel card. The native engine is shared,
+/// but this controller owns exactly one source and one requested parent grant.
+class ReelAudioPlaybackController {
+  ReelAudioPlaybackController({
+    AudioApiService? api,
+    SoLoudAudioPlayer? player,
+  })  : _api = api ?? AudioApiService(),
+        _player = player ?? SoLoudAudioPlayer();
+
+  final AudioApiService _api;
+  final SoLoudAudioPlayer _player;
+
+  int _generation = 0;
+  bool _disposed = false;
+  bool _ready = false;
+  bool _loading = false;
+  Object? _error;
+  String? _reelId;
+  String? _assetId;
+  double _speed = 1;
+
+  bool _syncRunning = false;
+  _ReelAudioSync? _pendingSync;
+  Completer<void>? _syncDone;
+
+  bool get isReady => _ready;
+  bool get isLoading => _loading;
+  bool get hasError => _error != null;
+  bool get isPlaying => _ready && _player.isPlaying;
+  String? get reelId => _reelId;
+  String? get assetId => _assetId;
+
+  Future<void> open({
+    required String reelId,
+    required String assetId,
+    required int videoPositionMs,
+    required double speed,
+  }) async {
+    if (_disposed) return;
+    if (reelId.isEmpty || assetId.isEmpty) {
+      throw ArgumentError('A Reel and audio asset ID are required.');
+    }
+    final generation = ++_generation;
+    _ready = false;
+    _loading = true;
+    _error = null;
+    _reelId = reelId;
+    _assetId = assetId;
+
+    final syncDone = _syncDone;
+    if (syncDone != null) await syncDone.future;
+    if (!_isCurrentOpen(generation)) return;
+
+    try {
+      await _player.unload();
+      if (!_isCurrentOpen(generation)) return;
+      final playback = await _api.getPlayback(
+        assetId,
+        parentType: AudioParentType.reel,
+        parentId: reelId,
+      );
+      if (!_isCurrentOpen(generation)) return;
+      final assetDurationMs = playback.asset.durationMs;
+      if (assetDurationMs == null || assetDurationMs <= 0) {
+        throw const FormatException('The Reel soundtrack has no valid duration.');
+      }
+      final normalizedSpeed = normalizeSpeed(speed);
+      final project = AudioProject.create(
+        id: 'reel:$reelId:$assetId',
+        ownerId: playback.asset.ownerId,
+        assetId: assetId,
+        title: playback.asset.title,
+        preferences: const AudioStudioPreferences(),
+      ).copyWith(
+        positionMs: reelAudioPositionForVideo(
+          videoPositionMs,
+          assetDurationMs,
+        ),
+        speed: normalizedSpeed,
+      );
+      final loadedDuration = await _player.load(playback, project);
+      if (!_isCurrentOpen(generation)) return;
+      final durationMs = loadedDuration.inMilliseconds;
+      if (durationMs <= 0) {
+        throw const FormatException('The decoded Reel soundtrack is empty.');
+      }
+      // Use decoded duration rather than trusting possibly stale metadata for
+      // the native loop endpoints. Short sounds are restarted by sync instead.
+      await _player.setLoop(
+        enabled: true,
+        startMs: 0,
+        endMs: durationMs,
+      );
+      if (!_isCurrentOpen(generation)) return;
+      await _player.seekTo(
+        reelAudioPositionForVideo(videoPositionMs, durationMs),
+      );
+      if (!_isCurrentOpen(generation)) return;
+      _speed = normalizedSpeed;
+      _ready = true;
+      _loading = false;
+      _error = null;
+    } catch (error) {
+      if (!_isCurrentOpen(generation)) return;
+      _ready = false;
+      _loading = false;
+      _error = error;
+      try {
+        await _player.unload();
+      } catch (_) {
+        // Preserve the authorization/decoding failure for the UI fallback.
+      }
+      debugPrint('Reel soundtrack could not be loaded: $error');
+    }
+  }
+
+  /// Coalesces high-frequency VideoPlayer notifications to the latest state.
+  /// Every caller shares the current drain future, so pause/resume cannot be
+  /// reordered by a slower older synchronization operation.
+  Future<void> sync({
+    required int videoPositionMs,
+    required bool isPlaying,
+    required double speed,
+  }) {
+    if (_disposed) return Future<void>.value();
+    _pendingSync = _ReelAudioSync(
+      videoPositionMs: videoPositionMs,
+      isPlaying: isPlaying,
+      speed: speed,
+    );
+    final done = _syncDone ??= Completer<void>();
+    if (!_syncRunning) unawaited(_drainSync());
+    return done.future;
+  }
+
+  Future<void> _drainSync() async {
+    _syncRunning = true;
+    try {
+      while (!_disposed) {
+        final next = _pendingSync;
+        if (next == null) break;
+        _pendingSync = null;
+        await _syncNow(next);
+      }
+    } catch (error) {
+      debugPrint('Reel soundtrack synchronization failed: $error');
+    } finally {
+      _syncRunning = false;
+      final done = _syncDone;
+      _syncDone = null;
+      if (done != null && !done.isCompleted) done.complete();
+    }
+  }
+
+  Future<void> _syncNow(_ReelAudioSync sync) async {
+    final generation = _generation;
+    if (!_canSync(generation)) return;
+    final durationMs = _player.duration.inMilliseconds;
+    if (durationMs <= 0) {
+      await _failSync(generation, const FormatException('Invalid Reel audio duration.'));
+      return;
+    }
+    try {
+      final normalizedSpeed = normalizeSpeed(sync.speed);
+      if (normalizedSpeed != _speed) {
+        await _player.setSpeed(normalizedSpeed);
+        if (!_canSync(generation)) return;
+        _speed = normalizedSpeed;
+      }
+      if (!sync.isPlaying) {
+        await _player.pause();
+        return;
+      }
+      if (!_player.isPlaying) await _player.play();
+      if (!_canSync(generation)) return;
+      final expected = reelAudioPositionForVideo(
+        sync.videoPositionMs,
+        durationMs,
+      );
+      if ((_player.positionMs - expected).abs() > reelAudioDriftToleranceMs) {
+        await _player.seekTo(expected);
+      }
+    } catch (error) {
+      if (generation == _generation && !_disposed) {
+        await _failSync(generation, error);
+      }
+    }
+  }
+
+  bool _canSync(int generation) =>
+      !_disposed && _ready && generation == _generation;
+
+  bool _isCurrentOpen(int generation) =>
+      !_disposed && generation == _generation;
+
+  Future<void> _failSync(int generation, Object error) async {
+    if (!_canSync(generation)) return;
+    _ready = false;
+    _error = error;
+    try {
+      await _player.unload();
+    } catch (_) {
+      // The original video track can still be restored by the caller.
+    }
+    debugPrint('Reel soundtrack playback failed: $error');
+  }
+
+  Future<void> close() async {
+    if (_disposed) return;
+    _disposed = true;
+    _generation++;
+    _ready = false;
+    _loading = false;
+    _pendingSync = null;
+    final done = _syncDone;
+    if (done != null) await done.future;
+    await _player.dispose();
+  }
+}
+
+class _ReelAudioSync {
+  const _ReelAudioSync({
+    required this.videoPositionMs,
+    required this.isPlaying,
+    required this.speed,
+  });
+
+  final int videoPositionMs;
+  final bool isPlaying;
+  final double speed;
+}
