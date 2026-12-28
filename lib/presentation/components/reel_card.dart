@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:video_player/video_player.dart';
@@ -9,7 +11,7 @@ import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/reel_playback_speed.dart';
 import 'package:sparrow/core/utils/reel_watch_progress.dart';
-import 'package:sparrow/services/media_video_service.dart';
+import 'package:sparrow/services/reel_playback_controller.dart';
 
 typedef FlutterCallback = void Function(String reelId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String reelId);
@@ -22,6 +24,8 @@ typedef ReelWatchedCallback = void Function(String reelId);
 class ReelCard extends StatefulWidget {
   final Map<String, dynamic> reel;
   final bool isCurrent;
+  final bool isRouteActive;
+  final bool isAppActive;
   final bool isSaved;
   final FlutterCallback onFlutter;
   final SaveCallback onSave;
@@ -35,6 +39,8 @@ class ReelCard extends StatefulWidget {
     super.key,
     required this.reel,
     required this.isCurrent,
+    this.isRouteActive = true,
+    this.isAppActive = true,
     this.isSaved = false,
     required this.onFlutter,
     required this.onSave,
@@ -50,136 +56,82 @@ class ReelCard extends StatefulWidget {
 }
 
 class _ReelCardState extends State<ReelCard> {
-  late VideoPlayerController _controller;
-  bool _controllerCreated = false;
-  int _initializationGeneration = 0;
-  bool _isInitialized = false;
-  bool _isPlaying = false;
+  late final ReelPlaybackController _playback;
   bool _showControls = true;
-  double _playbackSpeed = 1;
   bool _reportedHighCompletion = false;
 
   @override
   void initState() {
     super.initState();
-    _initializeVideo();
+    _playback = ReelPlaybackController(
+      onStateChanged: _handlePlaybackState,
+      onVideoChanged: _reportHighCompletion,
+    );
+    _applyVisibility();
+    unawaited(_loadPlayback());
   }
 
   @override
   void didUpdateWidget(covariant ReelCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.reel['video_url'] != oldWidget.reel['video_url']) {
-      _initializeVideo();
-      return;
-    }
-    if (!_controllerCreated || widget.isCurrent == oldWidget.isCurrent) return;
-    if (widget.isCurrent && _isInitialized) {
-      _controller.play();
-      setState(() => _isPlaying = true);
-    } else if (_isInitialized) {
-      _controller.pause();
-      setState(() => _isPlaying = false);
+    _applyVisibility();
+    if (widget.reel['id'] != oldWidget.reel['id'] ||
+        widget.reel['video_url'] != oldWidget.reel['video_url'] ||
+        widget.reel['audio_asset_id'] != oldWidget.reel['audio_asset_id']) {
+      _reportedHighCompletion = false;
+      unawaited(_loadPlayback());
     }
   }
 
-  Future<void> _initializeVideo() async {
-    final generation = ++_initializationGeneration;
-    final videoUrl = widget.reel['video_url'] as String?;
-    _isInitialized = false;
-    _isPlaying = false;
-    _reportedHighCompletion = false;
-    if (_controllerCreated) {
-      final previous = _controller;
-      _controllerCreated = false;
-      await MediaVideoService.disposeController(previous);
-    }
-    if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
+  void _applyVisibility() {
+    _playback
+      ..setCurrent(widget.isCurrent)
+      ..setRouteActive(widget.isRouteActive)
+      ..setAppActive(widget.isAppActive);
+  }
 
-    try {
-      final controller = await MediaVideoService.createController(videoUrl);
-      if (!mounted || generation != _initializationGeneration) {
-        await MediaVideoService.disposeController(controller);
-        return;
-      }
-      _controller = controller;
-      _controllerCreated = true;
-      await controller.initialize();
-      if (!mounted ||
-          generation != _initializationGeneration ||
-          !_controllerCreated) {
-        return;
-      }
-      await controller.setLooping(true);
-      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
-      controller.addListener(_reportHighCompletion);
-      if (mounted && generation == _initializationGeneration) {
-        setState(() {
-          _isInitialized = true;
-          if (widget.isCurrent) {
-            controller.play();
-            _isPlaying = true;
-          }
-        });
-      }
-    } catch (_) {
-      if (generation == _initializationGeneration && _controllerCreated) {
-        final controller = _controller;
-        _controllerCreated = false;
-        _isInitialized = false;
-        _isPlaying = false;
-        controller.removeListener(_reportHighCompletion);
-        await MediaVideoService.disposeController(controller);
-      }
-      if (mounted && generation == _initializationGeneration) {
-        setState(() {
-          _isInitialized = false;
-          _isPlaying = false;
-        });
-      }
-    }
+  Future<void> _loadPlayback() {
+    final reelId = widget.reel['id'];
+    final audioAssetId = widget.reel['audio_asset_id'];
+    return _playback.load(
+      reelId: reelId is String ? reelId : '',
+      videoUrl: widget.reel['video_url'] as String?,
+      audioAssetId: audioAssetId is String ? audioAssetId : null,
+    );
+  }
+
+  void _handlePlaybackState() {
+    if (mounted) setState(() {});
   }
 
   void _reportHighCompletion() {
+    final reelId = widget.reel['id'];
     if (_reportedHighCompletion ||
-        !_controllerCreated ||
-        !widget.isCurrent ||
-        !_isInitialized ||
-        !_controller.value.isPlaying) {
+        !_playback.shouldPlay ||
+        !_playback.isInitialized ||
+        !_playback.isVideoPlaying ||
+        reelId is! String) {
       return;
     }
     if (reachedHighReelCompletion(
-      position: _controller.value.position,
-      duration: _controller.value.duration,
+      position: _playback.videoPosition,
+      duration: _playback.videoDuration,
     )) {
       _reportedHighCompletion = true;
-      widget.onWatched(widget.reel['id'] as String);
+      widget.onWatched(reelId);
     }
   }
 
-  void _togglePlayPause() {
-    if (!_controllerCreated || !_isInitialized) return;
-
-    setState(() {
-      if (_isPlaying) {
-        _controller.pause();
-        _isPlaying = false;
-      } else {
-        _controller.play();
-        _isPlaying = true;
-      }
-    });
-  }
+  void _togglePlayPause() => _playback.togglePlayPause();
 
   void _cyclePlaybackSpeed() {
-    final nextSpeed = nextReelPlaybackSpeed(_playbackSpeed);
-    setState(() => _playbackSpeed = nextSpeed);
-    if (_controllerCreated && _isInitialized) {
-      _controller.setPlaybackSpeed(nextSpeed);
-    }
+    _playback.setPlaybackSpeed(
+      nextReelPlaybackSpeed(_playback.playbackSpeed),
+    );
   }
 
   Widget _buildPlaybackSpeedControl() {
-    final label = '${_playbackSpeed}x playback speed';
+    final label = '${_playback.playbackSpeed}x playback speed';
     return Semantics(
       button: true,
       label: '$label. Tap to change speed.',
@@ -192,7 +144,7 @@ class _ReelCardState extends State<ReelCard> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Text(
-              '${_playbackSpeed}×',
+              '${_playback.playbackSpeed}×',
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
             ),
           ),
@@ -203,15 +155,7 @@ class _ReelCardState extends State<ReelCard> {
 
   @override
   void dispose() {
-    _initializationGeneration++;
-    _isInitialized = false;
-    _isPlaying = false;
-    if (_controllerCreated) {
-      final controller = _controller;
-      _controllerCreated = false;
-      controller.removeListener(_reportHighCompletion);
-      MediaVideoService.disposeController(controller);
-    }
+    unawaited(_playback.dispose());
     super.dispose();
   }
 
@@ -231,6 +175,7 @@ class _ReelCardState extends State<ReelCard> {
     final thumbnailUrl = widget.reel['thumbnail_url'] as String?;
     final relatedQueries = _relatedSearchQueries(musicTitle, musicArtist, caption);
     final searchQuery = relatedQueries.isEmpty ? '' : relatedQueries.first;
+    final videoController = _playback.videoController;
 
     return GestureDetector(
       onTap: _togglePlayPause,
@@ -244,14 +189,14 @@ class _ReelCardState extends State<ReelCard> {
         fit: StackFit.expand,
         children: [
           // Video player
-          if (_controllerCreated && _isInitialized)
+          if (videoController != null && _playback.isInitialized)
             Center(
               child: AspectRatio(
-                aspectRatio: _controller.value.aspectRatio,
+                aspectRatio: _playback.aspectRatio,
                 child: Semantics(
                   label: accessibleLabel,
                   image: true,
-                  child: VideoPlayer(_controller),
+                  child: VideoPlayer(videoController),
                 ),
               ),
             )
@@ -290,6 +235,19 @@ class _ReelCardState extends State<ReelCard> {
             child: _buildPlaybackSpeedControl(),
           ),
 
+          if (_playback.hasAudioError)
+            const Positioned(
+              top: 52,
+              left: 16,
+              child: Tooltip(
+                message: 'Attached sound unavailable. Playing original video audio.',
+                child: Semantics(
+                  label: 'Attached sound unavailable. Playing original video audio.',
+                  child: Icon(Icons.music_off_outlined, color: Colors.white70),
+                ),
+              ),
+            ),
+
           // Gradient overlay at bottom
           Positioned(
             bottom: 0,
@@ -311,7 +269,7 @@ class _ReelCardState extends State<ReelCard> {
           ),
 
           // Play/pause indicator (center)
-          if (!_isInitialized || !widget.isCurrent)
+          if (!_playback.isInitialized || !_playback.isPlaying)
             Center(
               child: AnimatedOpacity(
                 opacity: _showControls ? 1.0 : 0.0,
@@ -324,7 +282,9 @@ class _ReelCardState extends State<ReelCard> {
                     shape: BoxShape.circle,
                   ),
                   child: SvgPicture.asset(
-                    _isPlaying ? 'assets/icons/pause.svg' : 'assets/icons/play.svg',
+                    _playback.isPlaying
+                        ? 'assets/icons/pause.svg'
+                        : 'assets/icons/play.svg',
                     width: 40,
                     height: 40,
                     colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),

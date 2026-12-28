@@ -20,7 +20,8 @@ class ReelsScreen extends StatefulWidget {
   State<ReelsScreen> createState() => _ReelsScreenState();
 }
 
-class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
+class _ReelsScreenState extends State<ReelsScreen>
+    with RouteAware, WidgetsBindingObserver {
   final PageController _pageController = PageController();
   List<Map<String, dynamic>> _reels = [];
   bool _isLoading = false;
@@ -31,11 +32,17 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
   FeedPageCursor? _cursor;
   static const int _perPage = 10;
   int _currentIndex = 0;
+  bool _isRouteActive = true;
+  bool _isAppActive = true;
   final Set<String> _savedReelIds = {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _isAppActive = lifecycleState == null ||
+        lifecycleState == AppLifecycleState.resumed;
     _loadReels();
     _loadSavedReels();
   }
@@ -47,15 +54,36 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
   }
 
   @override
+  void didPushNext() {
+    super.didPushNext();
+    _setRouteActive(false);
+  }
+
+  @override
   void didPopNext() {
     super.didPopNext();
+    _setRouteActive(true);
     _loadReels(refresh: true);
     _loadSavedReels();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final isActive = state == AppLifecycleState.resumed;
+    if (_isAppActive == isActive) return;
+    setState(() => _isAppActive = isActive);
+  }
+
+  void _setRouteActive(bool isActive) {
+    if (!mounted || _isRouteActive == isActive) return;
+    setState(() => _isRouteActive = isActive);
+  }
+
+  @override
   void dispose() {
     routeObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
   }
@@ -371,6 +399,8 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
                 return ReelCard(
                   reel: reel,
                   isCurrent: isCurrent,
+                  isRouteActive: _isRouteActive,
+                  isAppActive: _isAppActive,
                   isSaved: _savedReelIds.contains(reel['id'] as String?),
                   onFlutter: _onFlutterReel,
                   onSave: _onSaveReel,

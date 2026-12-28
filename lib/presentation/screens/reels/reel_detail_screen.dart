@@ -10,8 +10,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/config/router.dart';
 import 'package:sparrow/services/supabase_service.dart';
-import 'package:sparrow/services/media_video_service.dart';
+import 'package:sparrow/services/reel_playback_controller.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/presentation/components/share_sheet.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
@@ -34,7 +35,8 @@ class ReelDetailScreen extends StatefulWidget {
   State<ReelDetailScreen> createState() => _ReelDetailScreenState();
 }
 
-class _ReelDetailScreenState extends State<ReelDetailScreen> {
+class _ReelDetailScreenState extends State<ReelDetailScreen>
+    with RouteAware, WidgetsBindingObserver {
   Map<String, dynamic>? _reel;
   List<Map<String, dynamic>> _topLevelComments = [];
   Map<String, List<Map<String, dynamic>>> _repliesByParent = {};
@@ -59,17 +61,19 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   List<Map<String, dynamic>> _commentTypers = [];
   String? _replyingTo;
   final Map<String, TextEditingController> _replyControllers = {};
-  late VideoPlayerController _controller;
-  bool _controllerCreated = false;
-  int _initializationGeneration = 0;
-  bool _isInitialized = false;
-  bool _hasVideoError = false;
-  bool _isPlaying = true;
-  double _playbackSpeed = 1;
+  late final ReelPlaybackController _playback;
+  bool _isRouteActive = true;
+  bool _isAppActive = true;
 
   @override
   void initState() {
     super.initState();
+    _playback = ReelPlaybackController(onStateChanged: _handlePlaybackState);
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _isAppActive = lifecycleState == null ||
+        lifecycleState == AppLifecycleState.resumed;
+    _playback.setAppActive(_isAppActive);
     _commentSortMode = AppPreferencesService().commentSortMode;
     _loadReel();
     _loadComments();
@@ -77,6 +81,43 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     _loadReposts();
     _loadCommentReactions();
     _subscribeToCommentTyping();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  @override
+  void didPushNext() {
+    super.didPushNext();
+    _setRouteActive(false);
+  }
+
+  @override
+  void didPopNext() {
+    super.didPopNext();
+    _setRouteActive(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final isActive = state == AppLifecycleState.resumed;
+    if (_isAppActive == isActive) return;
+    _isAppActive = isActive;
+    _playback.setAppActive(isActive);
+  }
+
+  void _setRouteActive(bool isActive) {
+    if (!mounted || _isRouteActive == isActive) return;
+    _isRouteActive = isActive;
+    _playback.setRouteActive(isActive);
+  }
+
+  void _handlePlaybackState() {
+    if (mounted) setState(() {});
   }
 
   void _subscribeToCommentTyping() {
@@ -202,6 +243,8 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
 
   @override
   void dispose() {
+    routeObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
     _commentTypingTimer?.cancel();
     _commentTypingSubscription?.cancel();
     _stopCommentTyping();
@@ -209,14 +252,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     _commentController.dispose();
     _commentSearchController.dispose();
     for (final c in _replyControllers.values) c.dispose();
-    _initializationGeneration++;
-    _isInitialized = false;
-    _isPlaying = false;
-    if (_controllerCreated) {
-      final controller = _controller;
-      _controllerCreated = false;
-      MediaVideoService.disposeController(controller);
-    }
+    unawaited(_playback.dispose());
     super.dispose();
   }
 
@@ -230,20 +266,10 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   }
 
   Future<void> _openReport() async {
-    final generation = _initializationGeneration;
-    final controller = _controllerCreated ? _controller : null;
-    final wasPlaying = controller != null &&
-        _isPlaying &&
-        controller.value.isInitialized;
-    if (wasPlaying) {
-      try {
-        await controller.pause();
-      } catch (_) {
-        // The report flow can still open if platform pause fails.
-      }
-    }
+    // Report uses the root navigator. Keep an explicit gate as well as
+    // RouteAware so this flow cannot leave the Reel playing underneath it.
+    _setRouteActive(false);
     if (!mounted) return;
-
     await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (_) => ReportScreen(
@@ -252,18 +278,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
         ),
       ),
     );
-    if (mounted &&
-        wasPlaying &&
-        _isPlaying &&
-        generation == _initializationGeneration &&
-        _controllerCreated &&
-        identical(_controller, controller)) {
-      try {
-        await controller.play();
-      } catch (_) {
-        // Playback can be retried by the user if the platform player failed.
-      }
-    }
+    if (mounted) _setRouteActive(true);
   }
 
   Future<void> _loadReel() async {
@@ -293,7 +308,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           _isLoading = false;
         });
         _loadSavedState();
-        _initializeVideo();
+        unawaited(_initializeVideo());
       }
     } catch (e) {
       if (mounted) {
@@ -321,54 +336,13 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     }
   }
 
-  Future<void> _initializeVideo() async {
-    final generation = ++_initializationGeneration;
-    final videoUrl = _reel?['video_url'] as String?;
-    _isInitialized = false;
-    _isPlaying = false;
-    _hasVideoError = false;
-    if (_controllerCreated) {
-      final previous = _controller;
-      _controllerCreated = false;
-      await MediaVideoService.disposeController(previous);
-    }
-    if (!mounted || generation != _initializationGeneration || videoUrl == null) return;
-
-    try {
-      final controller = await MediaVideoService.createController(videoUrl);
-      if (!mounted || generation != _initializationGeneration) {
-        await MediaVideoService.disposeController(controller);
-        return;
-      }
-      _controller = controller;
-      _controllerCreated = true;
-      await controller.initialize();
-      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
-      await controller.setLooping(true);
-      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
-      await controller.play();
-      if (mounted && generation == _initializationGeneration && _controllerCreated) {
-        setState(() {
-          _isInitialized = true;
-          _isPlaying = true;
-        });
-      }
-    } catch (_) {
-      if (generation == _initializationGeneration && _controllerCreated) {
-        final controller = _controller;
-        _controllerCreated = false;
-        _isInitialized = false;
-        _isPlaying = false;
-        await MediaVideoService.disposeController(controller);
-      }
-      if (mounted && generation == _initializationGeneration) {
-        setState(() {
-          _isInitialized = false;
-          _isPlaying = false;
-          _hasVideoError = true;
-        });
-      }
-    }
+  Future<void> _initializeVideo() {
+    final audioAssetId = _reel?['audio_asset_id'];
+    return _playback.load(
+      reelId: widget.reelId,
+      videoUrl: _reel?['video_url'] as String?,
+      audioAssetId: audioAssetId is String ? audioAssetId : null,
+    );
   }
 
   Future<void> _loadComments() async {
@@ -674,26 +648,12 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     }
   }
 
-  void _togglePlayPause() {
-    if (!_controllerCreated || !_isInitialized) return;
-
-    setState(() {
-      if (_isPlaying) {
-        _controller.pause();
-        _isPlaying = false;
-      } else {
-        _controller.play();
-        _isPlaying = true;
-      }
-    });
-  }
+  void _togglePlayPause() => _playback.togglePlayPause();
 
   void _cyclePlaybackSpeed() {
-    final nextSpeed = nextReelPlaybackSpeed(_playbackSpeed);
-    setState(() => _playbackSpeed = nextSpeed);
-    if (_controllerCreated && _isInitialized) {
-      _controller.setPlaybackSpeed(nextSpeed);
-    }
+    _playback.setPlaybackSpeed(
+      nextReelPlaybackSpeed(_playback.playbackSpeed),
+    );
   }
 
   Future<void> _addComment({String? parentId}) async {
@@ -907,6 +867,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     final fluttersCount = _getFluttersCount();
     final commentsCount = _getCommentsCount();
     final isLiked = _getIsLiked();
+    final videoController = _playback.videoController;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -917,18 +878,18 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           fit: StackFit.expand,
           children: [
             // Video player
-            if (_controllerCreated && _isInitialized)
+            if (videoController != null && _playback.isInitialized)
               Center(
                 child: AspectRatio(
-                  aspectRatio: _controller.value.aspectRatio,
+                  aspectRatio: _playback.aspectRatio,
                   child: Semantics(
                     label: accessibleLabel,
                     image: true,
-                    child: VideoPlayer(_controller),
+                    child: VideoPlayer(videoController),
                   ),
                 ),
               )
-            else if (_hasVideoError)
+            else if (_playback.hasVideoError)
               const Center(child: Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 42))
             else
               Center(child: CircularProgressIndicator(color: SparrowColors.primary)),
@@ -939,7 +900,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
               child: SafeArea(
                 child: Semantics(
                   button: true,
-                  label: '${_playbackSpeed}x playback speed. Tap to change speed.',
+                  label: '${_playback.playbackSpeed}x playback speed. Tap to change speed.',
                   child: Material(
                     color: Colors.black.withValues(alpha: 0.65),
                     borderRadius: BorderRadius.circular(20),
@@ -949,7 +910,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         child: Text(
-                          '${_playbackSpeed}×',
+                          '${_playback.playbackSpeed}×',
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -958,6 +919,21 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                 ),
               ),
             ),
+
+            if (_playback.hasAudioError)
+              const Positioned(
+                top: 56,
+                left: 16,
+                child: SafeArea(
+                  child: Tooltip(
+                    message: 'Attached sound unavailable. Playing original video audio.',
+                    child: Semantics(
+                      label: 'Attached sound unavailable. Playing original video audio.',
+                      child: Icon(Icons.music_off_outlined, color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ),
 
             // Gradient overlay at bottom
             Positioned(
@@ -980,7 +956,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
             ),
 
             // Play/pause indicator
-            if (!_isInitialized || !_isPlaying)
+            if (!_playback.isInitialized || !_playback.isPlaying)
               Center(
                 child: Container(
                   width: 80,
@@ -990,7 +966,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: SvgPicture.asset(
-                    _isPlaying ? 'assets/icons/pause.svg' : 'assets/icons/play.svg',
+                    _playback.isPlaying
+                        ? 'assets/icons/pause.svg'
+                        : 'assets/icons/play.svg',
                     width: 40,
                     height: 40,
                     colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
