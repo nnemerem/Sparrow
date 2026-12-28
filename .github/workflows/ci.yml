@@ -76,10 +76,14 @@ jobs:
       - name: Test private audio and Reel media service
         run: |
           set -euo pipefail
-          npm ci --prefix backend/audio-service --ignore-scripts --no-audit --no-fund
-          npm test --prefix backend/audio-service
-          npm run check --prefix backend/audio-service
-          npm run test:media-smoke --prefix backend/audio-service
+          npm ci --prefix backend/audio-service --ignore-scripts --no-audit --no-fund 2>&1 | tee -a diag.txt
+          npm test --prefix backend/audio-service 2>&1 | tee -a diag.txt
+          npm run check --prefix backend/audio-service 2>&1 | tee -a diag.txt
+
+      - name: Verify real Reel FFmpeg trimming
+        run: |
+          set -euo pipefail
+          npm run test:media-smoke --prefix backend/audio-service 2>&1 | tee -a diag.txt
 
       - name: Verify the committed lockfile after diagnostic analysis and tests
         run: |
