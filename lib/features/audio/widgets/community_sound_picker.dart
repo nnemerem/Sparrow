@@ -140,7 +140,26 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
               ),
             ),
           ),
-          if (widget.store.isLoading && entries.isNotEmpty)
+          if (widget.store.error != null && entries.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.store.error!,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => widget.store.refresh(),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          if ((widget.store.isLoading || widget.store.isLoadingMore) &&
+              entries.isNotEmpty)
             const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: _buildResults(theme, entries, scrollController),
@@ -187,7 +206,8 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
     List<AudioLibraryEntry> entries,
     ScrollController scrollController,
   ) {
-    if (widget.store.isLoading && entries.isEmpty) {
+    if ((widget.store.isLoading || widget.store.isLoadingMore) &&
+        entries.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (widget.store.error != null && entries.isEmpty) {
@@ -197,6 +217,24 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
         message: widget.store.error!,
         actionLabel: 'Try again',
         onAction: () => widget.store.refresh(),
+      );
+    }
+    if (widget.store.loadMoreError != null && entries.isEmpty) {
+      return _CatalogMessage(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load more sounds',
+        message: widget.store.loadMoreError!,
+        actionLabel: 'Try again',
+        onAction: () => widget.store.loadMore(),
+      );
+    }
+    if (entries.isEmpty && widget.store.hasMore) {
+      return _CatalogMessage(
+        icon: Icons.library_music_outlined,
+        title: 'More sounds may be available',
+        message: 'The last raw page had no displayable sounds. Continue to check the next page.',
+        actionLabel: 'Load more',
+        onAction: () => widget.store.loadMore(),
       );
     }
     if (entries.isEmpty) {
@@ -227,47 +265,110 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
               },
       );
     }
+    final hasFooter = widget.store.hasMore ||
+        widget.store.isLoadingMore ||
+        widget.store.loadMoreError != null;
     return RefreshIndicator(
       onRefresh: () => widget.store.refresh(),
-      child: ListView.separated(
-        controller: scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: entries.length,
-        separatorBuilder: (_, _) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          final checked = _selected?.asset.id == entry.asset.id;
-          final previewing = widget.playerController.currentAssetId == entry.asset.id &&
-              widget.playerController.isPlaying;
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            selected: checked,
-            leading: CircleAvatar(
-              child: Text(entry.creatorDisplayName.characters.first.toUpperCase()),
-            ),
-            title: Text(entry.asset.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(
-              '${entry.creatorDisplayName} · ${_duration(Duration(milliseconds: entry.asset.durationMs ?? 0))}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: previewing ? 'Pause preview' : 'Preview sound',
-                  icon: Icon(previewing ? Icons.pause : Icons.play_arrow),
-                  onPressed: () => unawaited(widget.playerController.preview(entry.asset)),
-                ),
-                Icon(
-                  checked ? Icons.check_circle : Icons.radio_button_unchecked,
-                  color: checked ? theme.colorScheme.primary : null,
-                ),
-              ],
-            ),
-            onTap: () => setState(() => _selected = entry),
-          );
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.metrics.pixels >=
+              notification.metrics.maxScrollExtent - 240) {
+            unawaited(widget.store.loadMore());
+          }
+          return false;
         },
+        child: ListView.separated(
+          controller: scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: entries.length + (hasFooter ? 1 : 0),
+          separatorBuilder: (_, _) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            if (index == entries.length) return _buildLoadMoreFooter();
+            final entry = entries[index];
+            final checked = _selected?.asset.id == entry.asset.id;
+            final previewing =
+                widget.playerController.currentAssetId == entry.asset.id &&
+                    widget.playerController.isPlaying;
+            return ListTile(
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              selected: checked,
+              leading: CircleAvatar(
+                child: Text(
+                  entry.creatorDisplayName.characters.first.toUpperCase(),
+                ),
+              ),
+              title: Text(
+                entry.asset.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                '${entry.creatorDisplayName} · '
+                '${_duration(Duration(milliseconds: entry.asset.durationMs ?? 0))}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: previewing ? 'Pause preview' : 'Preview sound',
+                    icon: Icon(previewing ? Icons.pause : Icons.play_arrow),
+                    onPressed: () => unawaited(
+                      widget.playerController.preview(entry.asset),
+                    ),
+                  ),
+                  Icon(
+                    checked
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    color: checked ? theme.colorScheme.primary : null,
+                  ),
+                ],
+              ),
+              onTap: () => setState(() => _selected = entry),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadMoreFooter() {
+    final error = widget.store.loadMoreError;
+    if (error != null) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(error, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => widget.store.loadMore(),
+              child: const Text('Retry loading sounds'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (widget.store.isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (!widget.store.hasMore) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: () => widget.store.loadMore(),
+          icon: const Icon(Icons.expand_more),
+          label: const Text('Load more sounds'),
+        ),
       ),
     );
   }

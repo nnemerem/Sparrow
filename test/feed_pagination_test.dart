@@ -319,6 +319,39 @@ void main() {
       expect(result.shouldFetchNext, isTrue);
     });
 
+    test('visibility filtering consumes raw rows without losing later rows', () {
+      final first = evaluateFeedPage(
+        currentRows: const [],
+        fetchedRows: keysetRows(0, 3),
+        request: feedKeysetPageRequest(page: 0, pageSize: 2),
+        refresh: true,
+        isVisible: (row) => row['id'] != 'id-1',
+      );
+      expect(first.addedRows.map((row) => row['id']), ['id-0', 'id-2']);
+      expect(first.nextCursor, FeedPageCursor.fromRow(keysetRow(2)));
+      expect(first.hasMore, isTrue);
+
+      final second = evaluateFeedPage(
+        currentRows: first.rows,
+        fetchedRows: keysetRows(3, 2),
+        request: feedKeysetPageRequest(
+          page: first.nextPage,
+          pageSize: 2,
+          after: first.nextCursor,
+        ),
+        refresh: false,
+        isVisible: (row) => row['id'] != 'id-1',
+      );
+      expect(second.addedRows.map((row) => row['id']), ['id-3', 'id-4']);
+      expect(second.rows.map((row) => row['id']), [
+        'id-0',
+        'id-2',
+        'id-3',
+        'id-4',
+      ]);
+      expect(second.hasMore, isFalse);
+    });
+
     test('an empty final page retains its cursor without fetching again', () {
       final after = FeedPageCursor.fromRow(keysetRow(4));
       final result = evaluateFeedPage(

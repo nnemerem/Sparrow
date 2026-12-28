@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const migration = await readFile(`${root}supabase/migrations/20261218000008_private_audio_library.sql`, 'utf8');
+const catalogPaginationMigration = await readFile(`${root}supabase/migrations/20261218000009_audio_catalog_keyset_pagination.sql`, 'utf8');
 const db = new PGlite();
 const sql = (text) => db.exec(text);
 const rows = async (text) => (await db.query(text)).rows;
@@ -151,6 +152,13 @@ try {
   `);
 
   await sql(migration);
+  await sql(catalogPaginationMigration);
+  const catalogIndexes = await admin(`
+    SELECT indexdef FROM pg_indexes
+    WHERE schemaname = 'public' AND indexname = 'audio_assets_community_catalog_idx'
+  `);
+  assert.equal(catalogIndexes.length, 1);
+  assert.match(catalogIndexes[0].indexdef, /\(created_at DESC, id DESC\)/);
   await admin(`
     GRANT SELECT, INSERT, UPDATE ON public.posts, public.reels, public.stories, public.messages
       TO authenticated;
@@ -337,7 +345,7 @@ try {
   assert.equal(await canRead(owner, secondAsset), false);
   assert.equal(await canRead(moderator, secondAsset), false);
 
-  console.log('audio_library_test: all sharing, community attach, parent-access, report, and worker claims passed');
+  console.log('audio_library_test: sharing, parent-access, reports, worker claims, and catalog keyset index passed');
 } finally {
   await db.close();
 }

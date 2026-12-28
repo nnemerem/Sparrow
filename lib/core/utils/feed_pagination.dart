@@ -153,6 +153,7 @@ FeedPageResult evaluateFeedPage({
   required FeedPageRequest request,
   required bool refresh,
   Set<String> hiddenIds = const {},
+  bool Function(Map<String, dynamic> row)? isVisible,
   int? maxRows,
 }) {
   if (request.useKeyset) {
@@ -165,6 +166,7 @@ FeedPageResult evaluateFeedPage({
       request: request,
       refresh: refresh,
       hiddenIds: hiddenIds,
+      isVisible: isVisible,
     );
   }
 
@@ -180,6 +182,7 @@ FeedPageResult evaluateFeedPage({
     if (addedRows.length >= request.pageSize) break;
     final id = row['id'] as String?;
     if (hiddenIds.contains(id)) continue;
+    if (isVisible != null && !isVisible(row)) continue;
     if (id != null && !seenIds.add(id)) continue;
     addedRows.add(row);
   }
@@ -207,6 +210,7 @@ FeedPageResult _evaluateKeysetPage({
   required FeedPageRequest request,
   required bool refresh,
   required Set<String> hiddenIds,
+  required bool Function(Map<String, dynamic> row)? isVisible,
 }) {
   final seenIds = refresh
       ? <String>{}
@@ -222,6 +226,9 @@ FeedPageResult _evaluateKeysetPage({
     consumed++;
     final id = row['id'] as String?;
     if (hiddenIds.contains(id)) continue;
+    // Visibility is deliberately checked after consuming the raw row. Client-
+    // side filtering must never move the cursor backwards or repeat raw rows.
+    if (isVisible != null && !isVisible(row)) continue;
     if (id != null && !seenIds.add(id)) continue;
     addedRows.add(row);
   }

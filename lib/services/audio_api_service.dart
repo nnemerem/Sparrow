@@ -11,6 +11,9 @@ import '../config/constants.dart';
 import '../core/models/audio/audio_asset.dart';
 import '../core/models/audio/audio_project.dart';
 import '../core/models/audio/audio_render.dart';
+import '../core/utils/feed_pagination.dart';
+import '../features/audio/audio_catalog_page.dart';
+import '../features/audio/audio_catalog_pagination.dart';
 import 'audio/audio_export_saver.dart';
 import 'audio/audio_sha256.dart';
 
@@ -489,55 +492,68 @@ class AudioApiService {
 
   /// Browses ready uploads whose owners explicitly marked them reusable. RLS
   /// still applies profile privacy, blocks, and every other audience rule.
-  Future<List<AudioLibraryEntry>> browseCommunityAudio({
+  /// The cursor belongs to the last consumed raw row, including rows rejected
+  /// during metadata validation, so filtering cannot repeat or skip raw rows.
+  Future<AudioCatalogPage> browseCommunityAudio({
     String query = '',
     int limit = 50,
-    int offset = 0,
+    FeedPageCursor? after,
   }) async {
-    if (limit < 1 || limit > 50 || offset < 0 || offset > 10000) {
-      throw ArgumentError('Invalid community audio page.');
-    }
-    var request = _supabase.from(SparrowConstants.tableAudioAssets)
-        .select(listColumns)
-        .eq('status', 'ready')
-        .eq('visibility', 'everyone');
     // Remove PostgREST pattern/filter punctuation rather than interpolating
     // arbitrary user input into an .or() expression. Filters must be added
-    // before order/range transform the request builder type.
+    // before order/limit transform the request builder type.
     final search = query.trim().replaceAll(RegExp(r'[%_,()\\.]'), ' ').trim();
-    if (search.isNotEmpty) {
-      request = request.or('title.ilike.%$search%,original_name.ilike.%$search%');
-    }
-    final response = await request
-        .order('created_at', ascending: false)
-        .range(offset, offset + limit - 1);
-    final assets = <AudioAsset>[];
-    for (final row in response) {
-      try {
-        assets.add(AudioAsset.fromJson(Map<String, dynamic>.from(row)));
-      } on FormatException catch (error) {
+    final assetPage = await paginateAudioCatalog(
+      limit: limit,
+      after: after,
+      onMalformedRow: (error) {
         debugPrint('Skipping malformed community audio metadata: $error');
-      } on TypeError catch (error) {
-        debugPrint('Skipping malformed community audio metadata: $error');
-      }
+      },
+      loader: (pageRequest) async {
+        var queryBuilder = _supabase.from(SparrowConstants.tableAudioAssets)
+            .select(listColumns)
+            .eq('status', 'ready')
+            .eq('visibility', 'everyone');
+        if (search.isNotEmpty) {
+          queryBuilder = queryBuilder.or(
+            'title.ilike.%$search%,original_name.ilike.%$search%',
+          );
+        }
+        final rawAfter = pageRequest.after;
+        if (rawAfter != null) {
+          queryBuilder = queryBuilder.or(feedKeysetFilter(rawAfter));
+        }
+        final response = await queryBuilder
+            .order('created_at', ascending: false)
+            .order('id', ascending: false)
+            .limit(pageRequest.limit);
+        return List<Map<String, dynamic>>.from(response);
+      },
+    );
+    final assets = assetPage.assets;
+    if (assets.isEmpty) {
+      return AudioCatalogPage(
+        entries: const [],
+        hasMore: assetPage.hasMore,
+        nextCursor: assetPage.nextCursor,
+      );
     }
-    if (assets.isEmpty) return const [];
     final ownerIds = assets.map((asset) => asset.ownerId).toSet().toList();
-    final profileRows = ownerIds.isEmpty
-        ? const []
-        : await _supabase.from(SparrowConstants.tableProfiles)
-            .select('id,username,display_name,avatar_url')
-            .inFilter('id', ownerIds);
+    final profileRows = await _supabase.from(SparrowConstants.tableProfiles)
+        .select('id,username,display_name,avatar_url')
+        .inFilter('id', ownerIds);
     final profiles = <String, Map<String, dynamic>>{};
     for (final row in profileRows) {
       final map = Map<String, dynamic>.from(row);
       final id = map['id'];
       if (id is String) profiles[id] = map;
     }
-    return assets.map((asset) => AudioLibraryEntry.fromAsset(
-      asset,
-      profiles[asset.ownerId],
-    )).toList();
+    return AudioCatalogPage(
+      entries: List<AudioLibraryEntry>.unmodifiable(assets.map((asset) =>
+          AudioLibraryEntry.fromAsset(asset, profiles[asset.ownerId]))),
+      hasMore: assetPage.hasMore,
+      nextCursor: assetPage.nextCursor,
+    );
   }
 
   Future<AudioAsset> setAudioReusable(
