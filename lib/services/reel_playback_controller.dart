@@ -156,8 +156,17 @@ class ReelPlaybackController {
   bool _isAppActive = true;
   double _playbackSpeed = 1;
   double? _appliedVideoVolume;
-  bool _updateRequested = false;
-  bool _updateRunning = false;
+  Future<void>? _playerTransition;
+  Future<void>? _disposal;
+
+  // A single app-wide handoff queue prevents two Reel routes/cards from
+  // starting their native players before the outgoing player has paused.
+  static ReelPlaybackController? _activeOwner;
+  static final Set<ReelPlaybackController> _pendingUpdates =
+      <ReelPlaybackController>{};
+  static bool _globalDrainRunning = false;
+  static int _nextActivation = 0;
+  int _activation = 0;
 
   VideoPlayerController? get videoController => _video?.platformController;
   bool get isInitialized => _isInitialized;
@@ -166,11 +175,13 @@ class ReelPlaybackController {
   bool get hasAudioError => _hasAudioError;
   bool get hasAttachedAudio =>
       _reelId != null && _audioAssetId != null;
-  bool get shouldPlay => !_userPaused && shouldPlayReel(
+  bool get _personalShouldPlay => !_userPaused && shouldPlayReel(
         isCurrent: _isCurrent,
         isRouteActive: _isRouteActive,
         isAppActive: _isAppActive,
       );
+  bool get shouldPlay =>
+      _personalShouldPlay && identical(_activeOwner, this);
   double get playbackSpeed => _playbackSpeed;
   double get aspectRatio => _video?.snapshot.aspectRatio ?? 1;
   Duration get videoPosition => _video?.snapshot.position ?? Duration.zero;
@@ -195,12 +206,22 @@ class ReelPlaybackController {
     _hasAudioError = false;
     _userPaused = false;
     _appliedVideoVolume = null;
-    _resetAudio();
+    final audioTransition = _resetAudio();
     final previous = _video;
+    final priorTransition = _playerTransition;
+    final transition = Future.wait([
+      if (priorTransition != null) priorTransition,
+      audioTransition,
+      if (previous != null) _disposeVideoPlayer(previous),
+    ]);
+    _playerTransition = transition;
     _video = null;
     if (previous != null) previous.removeListener(_handleVideoChanged);
+    _activateIfNeeded();
+    _requestUpdate();
     _notifyState();
-    if (previous != null) await _disposeVideoPlayer(previous);
+    await transition;
+    if (identical(_playerTransition, transition)) _playerTransition = null;
     if (!_isCurrentLoad(generation)) return;
 
     if (videoUrl == null || videoUrl.isEmpty) {
@@ -237,24 +258,28 @@ class ReelPlaybackController {
   void setCurrent(bool value) {
     if (_isCurrent == value) return;
     _isCurrent = value;
+    _activateIfNeeded();
     _requestUpdate();
   }
 
   void setRouteActive(bool value) {
     if (_isRouteActive == value) return;
     _isRouteActive = value;
+    _activateIfNeeded();
     _requestUpdate();
   }
 
   void setAppActive(bool value) {
     if (_isAppActive == value) return;
     _isAppActive = value;
+    _activateIfNeeded();
     _requestUpdate();
   }
 
   void togglePlayPause() {
     if (!_isInitialized || _disposed) return;
     _userPaused = _video?.snapshot.isPlaying ?? _isPlaying;
+    _activateIfNeeded();
     _requestUpdate();
   }
 
@@ -266,31 +291,80 @@ class ReelPlaybackController {
     _requestUpdate();
   }
 
-  void _requestUpdate() {
-    if (_disposed) return;
-    _updateRequested = true;
-    if (_updateRunning) return;
-    _updateRunning = true;
-    unawaited(_drainUpdates());
+  void _activateIfNeeded() {
+    if (_disposed || !_personalShouldPlay) return;
+    final previous = _activeOwner;
+    _activeOwner = this;
+    _activation = ++_nextActivation;
+    if (previous != null && !identical(previous, this)) {
+      previous._requestUpdate();
+    }
   }
 
-  Future<void> _drainUpdates() async {
+  void _requestUpdate() {
+    _pendingUpdates.add(this);
+    _scheduleGlobalDrain();
+  }
+
+  static void _scheduleGlobalDrain() {
+    if (_globalDrainRunning) return;
+    _globalDrainRunning = true;
+    unawaited(_drainGlobalUpdates());
+  }
+
+  static Future<void> _drainGlobalUpdates() async {
     try {
-      while (!_disposed && _updateRequested) {
-        _updateRequested = false;
-        final generation = _loadGeneration;
-        final video = _video;
-        if (video == null || !_isInitialized) continue;
-        try {
-          await _applyLatestPlayback(generation, video);
-        } catch (error) {
-          debugPrint('Reel playback command failed: $error');
-          await _failVideo(generation, video);
+      while (_pendingUpdates.isNotEmpty) {
+        final batch = List<ReelPlaybackController>.from(_pendingUpdates);
+        _pendingUpdates.clear();
+        var owner = _activeOwner;
+        if (owner == null || owner._disposed) {
+          final candidates = batch
+              .where((controller) =>
+                  !controller._disposed && controller._personalShouldPlay)
+              .toList()
+            ..sort((a, b) => b._activation.compareTo(a._activation));
+          owner = candidates.isEmpty ? null : candidates.first;
+          _activeOwner = owner;
         }
+
+        ReelPlaybackController? playOwner;
+        if (owner != null &&
+            !owner._disposed &&
+            owner._personalShouldPlay &&
+            batch.any((controller) => identical(controller, owner))) {
+          playOwner = owner;
+        }
+        // Pause and clean up every outgoing player before the incoming owner.
+        for (final controller in batch) {
+          if (!identical(controller, playOwner)) {
+            await controller._applyScheduledUpdate();
+          }
+        }
+        if (playOwner != null) await playOwner._applyScheduledUpdate();
       }
     } finally {
-      _updateRunning = false;
-      if (_updateRequested && !_disposed) _requestUpdate();
+      _globalDrainRunning = false;
+      if (_pendingUpdates.isNotEmpty) _scheduleGlobalDrain();
+    }
+  }
+
+  Future<void> _applyScheduledUpdate() async {
+    final transition = _playerTransition;
+    final disposal = _disposal;
+    await Future.wait([
+      if (transition != null) transition,
+      if (disposal != null) disposal,
+    ]);
+    if (_disposed) return;
+    final generation = _loadGeneration;
+    final video = _video;
+    if (video == null || !_isInitialized) return;
+    try {
+      await _applyLatestPlayback(generation, video);
+    } catch (error) {
+      debugPrint('Reel playback command failed: $error');
+      await _failVideo(generation, video);
     }
   }
 
@@ -301,7 +375,7 @@ class ReelPlaybackController {
     if (!_isCurrentVideo(generation, video)) return;
     if (video.snapshot.playbackSpeed != _playbackSpeed) {
       await video.setPlaybackSpeed(_playbackSpeed);
-      if (!_isCurrentVideo(generation, video) || _updateRequested) return;
+      if (!_isCurrentVideo(generation, video)) return;
     }
 
     final play = shouldPlay;
@@ -309,26 +383,25 @@ class ReelPlaybackController {
     // volume. On play, mute the original before either source can become audible.
     if (!play && (video.snapshot.isPlaying || _isPlaying)) {
       await video.pause();
-      if (!_isCurrentVideo(generation, video)) return;
+      if (!_isCurrentVideo(generation, video) || play != shouldPlay) return;
     }
     if (play) {
       await _applyVideoVolume(generation, video);
-      if (!_isCurrentVideo(generation, video) || _updateRequested) return;
+      if (!_isCurrentVideo(generation, video) || play != shouldPlay) return;
       if (!video.snapshot.isPlaying) {
         await video.play();
-        if (!_isCurrentVideo(generation, video)) return;
+        if (!_isCurrentVideo(generation, video) || play != shouldPlay) return;
       }
     }
 
-    // Platform listeners fire before play/pause futures complete. Resolve our
-    // state from the completed command before yielding to a newer request;
-    // otherwise its notification could repeatedly request the same pause.
+    if (!_isCurrentVideo(generation, video) || play != shouldPlay) return;
+    // Platform listeners fire before play/pause futures complete. Resolve state
+    // from the completed command before another source is allowed to start.
     final resolvedPlaying = play && video.snapshot.isPlaying;
     if (_isPlaying != resolvedPlaying) {
       _isPlaying = resolvedPlaying;
       _notifyState();
     }
-    if (!_isCurrentVideo(generation, video) || _updateRequested) return;
     if (play) {
       if (!_isPlaying) {
         await _failVideo(generation, video);
@@ -336,7 +409,8 @@ class ReelPlaybackController {
       }
       _startAudio(generation, video);
     } else {
-      unawaited(_syncAudio(generation, video));
+      await _syncAudio(generation, video);
+      if (!_isCurrentVideo(generation, video)) return;
       await _applyVideoVolume(generation, video);
     }
   }
@@ -369,7 +443,22 @@ class ReelPlaybackController {
       if (existing.isReady) unawaited(_syncAudio(generation, video));
       return; // An in-flight open synchronizes the latest state on completion.
     }
-    if (existing != null) _resetAudio();
+    if (existing != null) {
+      final priorTransition = _playerTransition;
+      final transition = Future.wait([
+        if (priorTransition != null) priorTransition,
+        _resetAudio(),
+      ]);
+      _playerTransition = transition;
+      unawaited(() async {
+        await transition;
+        if (identical(_playerTransition, transition)) {
+          _playerTransition = null;
+        }
+        _requestUpdate();
+      }());
+      return;
+    }
 
     final audio = _audioFactory();
     _audio = audio;
@@ -454,19 +543,22 @@ class ReelPlaybackController {
     _isPlaying = false;
     _hasVideoError = true;
     _appliedVideoVolume = null;
-    _resetAudio();
+    final audioTransition = _resetAudio();
     if (video != null) {
       _video = null;
       video.removeListener(_handleVideoChanged);
-      await _disposeVideoPlayer(video);
     }
+    await Future.wait([
+      audioTransition,
+      if (video != null) _disposeVideoPlayer(video),
+    ]);
     _notifyState();
   }
 
-  void _resetAudio() {
+  Future<void> _resetAudio() async {
     final audio = _audio;
     _audio = null;
-    if (audio != null) unawaited(_disposeAudioPlayer(audio));
+    if (audio != null) await _disposeAudioPlayer(audio);
   }
 
   bool _isCurrentLoad(int generation) =>
@@ -479,23 +571,32 @@ class ReelPlaybackController {
     if (!_disposed) _onStateChanged?.call();
   }
 
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose() {
+    final pending = _disposal;
+    if (pending != null) return pending;
     _disposed = true;
     _loadGeneration++;
-    _updateRequested = false;
     _isInitialized = false;
     _isPlaying = false;
     _onStateChanged = null;
     _onVideoChanged = null;
     final video = _video;
     final audio = _audio;
+    final transition = _playerTransition;
     _video = null;
     _audio = null;
+    _playerTransition = null;
     if (video != null) video.removeListener(_handleVideoChanged);
-    await Future.wait([
+    final disposal = Future.wait([
+      if (transition != null) transition,
       if (video != null) _disposeVideoPlayer(video),
       if (audio != null) _disposeAudioPlayer(audio),
-    ]);
+    ]).whenComplete(() {
+      if (identical(_activeOwner, this)) _activeOwner = null;
+      _requestUpdate();
+    });
+    _disposal = disposal;
+    _requestUpdate();
+    return disposal;
   }
 }

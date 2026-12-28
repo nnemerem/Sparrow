@@ -7,6 +7,10 @@ import 'package:sparrow/services/audio/reel_audio_playback_controller.dart';
 import 'package:sparrow/services/reel_playback_controller.dart';
 
 class FakeVideoPlayer implements ReelVideoPlayer {
+  FakeVideoPlayer({this.name = 'video', this.sharedOperations});
+
+  final String name;
+  final List<String>? sharedOperations;
   bool initialized = false;
   bool playing = false;
   bool disposed = false;
@@ -37,12 +41,12 @@ class FakeVideoPlayer implements ReelVideoPlayer {
 
   @override
   Future<void> initialize() async {
-    operations.add('initialize:start');
+    _record('initialize:start');
     final gate = initializeGate;
     initializeGate = null;
     if (gate != null) await gate.future;
     initialized = true;
-    operations.add('initialize:end');
+    _record('initialize:end');
   }
 
   @override
@@ -50,23 +54,23 @@ class FakeVideoPlayer implements ReelVideoPlayer {
 
   @override
   Future<void> play() async {
-    operations.add('play:start');
+    _record('play:start');
     final gate = playGate;
     playGate = null;
     if (gate != null) await gate.future;
     playing = true;
-    operations.add('play:end');
+    _record('play:end');
     _notify();
   }
 
   @override
   Future<void> pause() async {
-    operations.add('pause:start');
+    _record('pause:start');
     final gate = pauseGate;
     pauseGate = null;
     if (gate != null) await gate.future;
     playing = false;
-    operations.add('pause:end');
+    _record('pause:end');
     _notify();
   }
 
@@ -93,7 +97,12 @@ class FakeVideoPlayer implements ReelVideoPlayer {
     disposed = true;
     playing = false;
     initialized = false;
-    operations.add('dispose');
+    _record('dispose');
+  }
+
+  void _record(String operation) {
+    operations.add(operation);
+    sharedOperations?.add('$name:$operation');
   }
 
   void emitPosition(int milliseconds) {
@@ -404,6 +413,86 @@ void main() {
     expect(lateVideo.disposeCount, 1);
     expect(controller.videoController, isNull);
     expect(controller.isPlaying, isFalse);
+  });
+
+  test('an incoming Reel waits for the outgoing video and audio pause', () async {
+    final operations = <String>[];
+    final firstVideo = FakeVideoPlayer(
+      name: 'first',
+      sharedOperations: operations,
+    );
+    final secondVideo = FakeVideoPlayer(
+      name: 'second',
+      sharedOperations: operations,
+    );
+    final firstAudio = FakeReelAudio();
+    final secondAudio = FakeReelAudio();
+    final first = ReelPlaybackController(
+      videoFactory: (_) async => firstVideo,
+      audioFactory: () => firstAudio,
+    );
+    final second = ReelPlaybackController(
+      videoFactory: (_) async => secondVideo,
+      audioFactory: () => secondAudio,
+    );
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    await first.load(
+      reelId: 'reel-1',
+      videoUrl: 'private-video-1',
+      audioAssetId: 'asset-1',
+    );
+    await drainTasks();
+    expect(firstAudio.isPlaying, isTrue);
+    operations.clear();
+
+    await second.load(
+      reelId: 'reel-2',
+      videoUrl: 'private-video-2',
+      audioAssetId: 'asset-2',
+    );
+    await drainTasks();
+
+    expect(firstVideo.playing, isFalse);
+    expect(firstAudio.isPlaying, isFalse);
+    expect(secondVideo.playing, isTrue);
+    expect(secondAudio.isPlaying, isTrue);
+    final outgoingPause = operations.indexOf('first:pause:end');
+    final incomingPlay = operations.indexOf('second:play:start');
+    expect(outgoingPause, greaterThanOrEqualTo(0));
+    expect(incomingPlay, greaterThan(outgoingPause));
+  });
+
+  test('a rapid A B A ownership change cannot start the stale B handoff', () async {
+    final firstVideo = FakeVideoPlayer(name: 'first');
+    final secondVideo = FakeVideoPlayer(name: 'second');
+    final first = ReelPlaybackController(videoFactory: (_) async => firstVideo);
+    final second = ReelPlaybackController(videoFactory: (_) async => secondVideo);
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    await first.load(reelId: 'reel-1', videoUrl: 'private-video-1');
+    await drainTasks();
+    final pauseGate = Completer<void>();
+    firstVideo.pauseGate = pauseGate;
+
+    final secondLoading = second.load(
+      reelId: 'reel-2',
+      videoUrl: 'private-video-2',
+    );
+    await drainTasks();
+    expect(firstVideo.operations, contains('pause:start'));
+    expect(secondVideo.playing, isFalse);
+
+    first.setRouteActive(false);
+    first.setRouteActive(true);
+    pauseGate.complete();
+    await secondLoading;
+    await drainTasks();
+
+    expect(secondVideo.playing, isFalse);
+    expect(secondVideo.operations, isNot(contains('play:start')));
+    expect(firstVideo.playing, isTrue);
+    expect(first.isPlaying, isTrue);
   });
 
   test('Reel without attached audio keeps original sound and creates no audio player', () async {
