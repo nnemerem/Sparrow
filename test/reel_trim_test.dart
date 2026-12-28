@@ -118,7 +118,7 @@ void main() {
     test('posts exact range and output ID with bearer auth', () async {
       late http.Request captured;
       final client = MockClient((request) async {
-        captured = request as http.Request;
+        captured = request;
         return http.Response(jsonEncode(trimPayload()), 201);
       });
       addTearDown(client.close);
