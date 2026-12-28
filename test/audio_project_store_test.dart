@@ -132,6 +132,7 @@ void main() {
   });
 
   test('nested dynamic Hive maps are converted before project decoding', () async {
+    await store.init();
     final project = makeProject('alice');
     final json = project.toJson();
     json['markers'] = [

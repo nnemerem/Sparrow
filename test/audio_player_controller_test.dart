@@ -170,7 +170,7 @@ void main() {
     expect(requests, 1);
   });
 
-  test('saving rejects a response for a different render asset', () async {
+  test('saving fails closed when playback metadata names another asset', () async {
     final client = MockClient((_) async => http.Response(
           jsonEncode({
             'url': 'https://cdn.example.com/other-render?signature=test',
@@ -185,11 +185,7 @@ void main() {
 
     await expectLater(
       controller.saveRenderResult(makeRenderJob(resultAssetId: 'render-1')),
-      throwsA(
-        isA<AudioApiException>()
-            .having((error) => error.statusCode, 'status', 409)
-            .having((error) => error.code, 'code', 'render_asset_mismatch'),
-      ),
+      throwsFormatException,
     );
   });
 

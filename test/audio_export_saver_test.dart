@@ -85,7 +85,7 @@ void main() {
     FilePickerPlatform.instance = picker;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProviderChannel, (call) async {
-      if (call.method == 'getTemporaryPath') return temporaryDirectory.path;
+      if (call.method == 'getTemporaryDirectory') return temporaryDirectory.path;
       return null;
     });
   });
