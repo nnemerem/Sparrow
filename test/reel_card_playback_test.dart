@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/presentation/components/reel_card.dart';
@@ -98,7 +99,8 @@ void main() {
 
     final speedText = find.text('1.0×');
     final speedLocation = tester.getCenter(speedText);
-    final hit = tester.binding.hitTestInView(speedLocation, tester.view);
+    final hit = HitTestResult();
+    tester.binding.hitTestInView(hit, speedLocation, tester.view.viewId);
     debugPrint('REEL_SPEED_RECT ${tester.getRect(speedText)}');
     debugPrint('REEL_SPEED_HIT ${hit.path.map((entry) => entry.target.runtimeType).toList()}');
     await tester.tap(speedText);
