@@ -80,6 +80,12 @@ jobs:
           npm test --prefix backend/audio-service 2>&1 | tee -a diag.txt
           npm run check --prefix backend/audio-service 2>&1 | tee -a diag.txt
 
+      - name: Install FFmpeg for real Reel media verification
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Verify real Reel FFmpeg trimming
         run: |
           set -euo pipefail
