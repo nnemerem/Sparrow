@@ -667,6 +667,7 @@ class _MusicButton extends StatelessWidget {
   final VoidCallback onTap;
 
   const _MusicButton({
+    super.key,
     required this.musicTitle,
     required this.onTap,
     this.musicArtist,
