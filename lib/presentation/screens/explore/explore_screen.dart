@@ -24,6 +24,7 @@ class _ExploreScreenState extends State<ExploreScreen>
   bool _hasMore = true;
   String? _loadError;
   int _page = 0;
+  FeedPageCursor? _cursor;
   int _requestGeneration = 0;
   int _selectedGridCount = 3;
   String _selectedCategory = 'For You';
@@ -52,17 +53,24 @@ class _ExploreScreenState extends State<ExploreScreen>
     final requestedCategory = _selectedCategory;
     final requestedPage = refresh ? 0 : _page;
     final maxRows = requestedCategory == 'For You' ? _maxForYouRows : null;
-    final request = feedPageRequest(
-      page: requestedPage,
-      pageSize: _perPage,
-      maxRows: maxRows,
-    );
+    final request = requestedCategory == 'For You'
+        ? feedPageRequest(
+            page: requestedPage,
+            pageSize: _perPage,
+            maxRows: maxRows,
+          )
+        : feedKeysetPageRequest(
+            page: requestedPage,
+            pageSize: _perPage,
+            after: refresh ? null : _cursor,
+          );
 
     setState(() {
       _isLoading = true;
       _loadError = null;
       if (refresh) {
         _page = 0;
+        _cursor = null;
         _hasMore = true;
       }
     });
@@ -91,7 +99,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               .toSet();
 
           if (followedIds.isNotEmpty) {
-            final response = await SupabaseService().client
+            var query = SupabaseService().client
                 .from(SparrowConstants.tableChirps)
                 .select('''
                   *,
@@ -99,10 +107,13 @@ class _ExploreScreenState extends State<ExploreScreen>
                   flutters:post_likes (count),
                   comments:post_comments (count)
                 ''')
-                .inFilter('user_id', followedIds.toList())
+                .inFilter('user_id', followedIds.toList());
+            final after = request.after;
+            if (after != null) query = query.or(feedKeysetFilter(after));
+            final response = await query
                 .order('created_at', ascending: false)
                 .order('id', ascending: false)
-                .range(request.offset, request.rangeEnd);
+                .limit(request.limit);
             fetchedPosts = List<Map<String, dynamic>>.from(response);
           }
         }
@@ -123,6 +134,7 @@ class _ExploreScreenState extends State<ExploreScreen>
         _chirps = result.rows;
         _hasMore = result.hasMore;
         _page = result.nextPage;
+        if (request.useKeyset) _cursor = result.nextCursor;
         _isLoading = false;
       });
 
@@ -283,6 +295,7 @@ class _ExploreScreenState extends State<ExploreScreen>
       _selectedCategory = category;
       _chirps = [];
       _page = 0;
+      _cursor = null;
       _hasMore = true;
       _loadError = null;
       _isLoading = false;

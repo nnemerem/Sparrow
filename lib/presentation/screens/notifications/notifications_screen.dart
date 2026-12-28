@@ -6,6 +6,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/notification_filter.dart';
+import 'package:sparrow/core/utils/feed_pagination.dart';
 
 /// Notifications screen — lists the signed-in user's activity
 /// (flutters, follows, mentions, comments) from the notifications table.
@@ -24,6 +25,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _hasMore = true;
   String _selectedFilter = 'all';
   static const int _pageSize = 50;
+  int _page = 0;
+  FeedPageCursor? _cursor;
+  int _requestGeneration = 0;
   final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> get _visibleNotifications => filterNotifications(
@@ -45,44 +49,73 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _loadNotifications({bool refresh = true}) async {
     if (!refresh && (_isLoadingMore || !_hasMore)) return;
+    final requestGeneration = ++_requestGeneration;
     final userId = SupabaseService().currentUser?.id;
     if (userId == null) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isLoadingMore = false;
+        });
+      }
       return;
     }
 
-    final offset = refresh ? 0 : _notifications.length;
-    if (!refresh && mounted) setState(() => _isLoadingMore = true);
+    final request = feedKeysetPageRequest(
+      page: refresh ? 0 : _page,
+      pageSize: _pageSize,
+      after: refresh ? null : _cursor,
+    );
+    if (mounted) {
+      setState(() {
+        if (refresh) {
+          _isLoading = true;
+          _isLoadingMore = false;
+          _page = 0;
+          _cursor = null;
+          _hasMore = true;
+        } else {
+          _isLoadingMore = true;
+        }
+      });
+    }
+
     try {
-      final response = await SupabaseService().client
+      var query = SupabaseService().client
           .from(SparrowConstants.tableNotifications)
           .select()
-          .eq('user_id', userId)
+          .eq('user_id', userId);
+      final after = request.after;
+      if (after != null) query = query.or(feedKeysetFilter(after));
+      final response = await query
           .order('created_at', ascending: false)
           .order('id', ascending: false)
-          .range(offset, offset + _pageSize - 1);
+          .limit(request.limit);
+      if (!mounted || requestGeneration != _requestGeneration) return;
 
-      if (mounted) {
-        final page = List<Map<String, dynamic>>.from(response);
-        setState(() {
-          if (refresh) {
-            _notifications = page;
-          } else {
-            _notifications.addAll(page);
-          }
-          _hasMore = page.length == _pageSize;
-          _isLoading = false;
-        });
-      }
+      final result = evaluateFeedPage(
+        currentRows: _notifications,
+        fetchedRows: List<Map<String, dynamic>>.from(response),
+        request: request,
+        refresh: refresh,
+      );
+      setState(() {
+        _notifications = result.rows;
+        _hasMore = result.hasMore;
+        _cursor = result.nextCursor;
+        _page = result.nextPage;
+        _isLoading = false;
+      });
     } catch (error) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load notifications: $error')),
-        );
-      }
+      if (!mounted || requestGeneration != _requestGeneration) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load notifications: $error')),
+      );
     } finally {
-      if (!refresh && mounted) setState(() => _isLoadingMore = false);
+      if (!refresh && mounted && requestGeneration == _requestGeneration) {
+        setState(() => _isLoadingMore = false);
+      }
     }
   }
 

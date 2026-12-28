@@ -42,6 +42,7 @@ class _FeedScreenState extends State<FeedScreen>
   bool _isLoadingStories = true;
   bool _hasMorePosts = true;
   int _postsPage = 0;
+  FeedPageCursor? _postsCursor;
   int _postsRequestGeneration = 0;
   static const int _postsPerPage = 10;
   static const int _maxForYouRows = 10000;
@@ -256,17 +257,24 @@ class _FeedScreenState extends State<FeedScreen>
     final requestedMode = _feedMode;
     final requestedPage = refresh ? 0 : _postsPage;
     final maxRows = requestedMode == 'for_you' ? _maxForYouRows : null;
-    final request = feedPageRequest(
-      page: requestedPage,
-      pageSize: _postsPerPage,
-      maxRows: maxRows,
-    );
+    final request = requestedMode == 'for_you'
+        ? feedPageRequest(
+            page: requestedPage,
+            pageSize: _postsPerPage,
+            maxRows: maxRows,
+          )
+        : feedKeysetPageRequest(
+            page: requestedPage,
+            pageSize: _postsPerPage,
+            after: refresh ? null : _postsCursor,
+          );
 
     setState(() {
       _isLoadingPosts = true;
       _postsLoadError = null;
       if (refresh) {
         _postsPage = 0;
+        _postsCursor = null;
         _hasMorePosts = true;
       }
     });
@@ -302,7 +310,7 @@ class _FeedScreenState extends State<FeedScreen>
         }
 
         if (accountIds.isNotEmpty) {
-          final response = await SupabaseService().client
+          var query = SupabaseService().client
               .from(SparrowConstants.tableChirps)
               .select('''
                 *,
@@ -311,10 +319,13 @@ class _FeedScreenState extends State<FeedScreen>
                 comments:post_comments (count),
                 is_liked:post_likes (user_id)
               ''')
-              .inFilter('user_id', accountIds.toList())
+              .inFilter('user_id', accountIds.toList());
+          final after = request.after;
+          if (after != null) query = query.or(feedKeysetFilter(after));
+          final response = await query
               .order('created_at', ascending: false)
               .order('id', ascending: false)
-              .range(request.offset, request.rangeEnd);
+              .limit(request.limit);
           fetchedPosts = List<Map<String, dynamic>>.from(response);
         }
       }
@@ -342,6 +353,7 @@ class _FeedScreenState extends State<FeedScreen>
         _chirps = result.rows;
         _hasMorePosts = result.hasMore;
         _postsPage = result.nextPage;
+        if (request.useKeyset) _postsCursor = result.nextCursor;
         _isLoadingPosts = false;
         _postsLoadError = null;
       });
@@ -386,6 +398,7 @@ class _FeedScreenState extends State<FeedScreen>
       _feedMode = mode;
       _chirps = [];
       _postsPage = 0;
+      _postsCursor = null;
       _hasMorePosts = true;
     });
     _loadPosts(refresh: true);

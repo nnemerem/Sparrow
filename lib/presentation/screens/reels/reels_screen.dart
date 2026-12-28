@@ -28,6 +28,7 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
   String? _loadError;
   int _requestGeneration = 0;
   int _page = 0;
+  FeedPageCursor? _cursor;
   static const int _perPage = 10;
   int _currentIndex = 0;
   final Set<String> _savedReelIds = {};
@@ -91,9 +92,10 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
     if (_isLoading && !refresh) return;
     final requestGeneration = ++_requestGeneration;
     final requestedPage = refresh ? 0 : _page;
-    final request = feedPageRequest(
+    final request = feedKeysetPageRequest(
       page: requestedPage,
       pageSize: _perPage,
+      after: refresh ? null : _cursor,
     );
 
     setState(() {
@@ -101,12 +103,13 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
       _loadError = null;
       if (refresh) {
         _page = 0;
+        _cursor = null;
         _hasMore = true;
       }
     });
 
     try {
-      final response = await SupabaseService().client
+      var query = SupabaseService().client
           .from(SparrowConstants.tableReels)
           .select('''
             *,
@@ -114,10 +117,13 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
             flutters:reel_likes (count),
             comments:reel_comments (count),
             is_liked:reel_likes (user_id)
-          ''')
+          ''');
+      final after = request.after;
+      if (after != null) query = query.or(feedKeysetFilter(after));
+      final response = await query
           .order('created_at', ascending: false)
           .order('id', ascending: false)
-          .range(request.offset, request.rangeEnd);
+          .limit(request.limit);
 
       if (!mounted || requestGeneration != _requestGeneration) return;
       final rawReels = List<Map<String, dynamic>>.from(response);
@@ -139,6 +145,7 @@ class _ReelsScreenState extends State<ReelsScreen> with RouteAware {
         _reels = result.rows;
         _hasMore = result.hasMore;
         _page = result.nextPage;
+        _cursor = result.nextCursor;
         _isLoading = false;
       });
 
