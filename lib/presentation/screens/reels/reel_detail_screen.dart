@@ -921,7 +921,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
             ),
 
             if (_playback.hasAudioError)
-              const Positioned(
+              Positioned(
                 top: 56,
                 left: 16,
                 child: SafeArea(

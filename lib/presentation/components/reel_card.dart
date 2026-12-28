@@ -236,7 +236,7 @@ class _ReelCardState extends State<ReelCard> {
           ),
 
           if (_playback.hasAudioError)
-            const Positioned(
+            Positioned(
               top: 52,
               left: 16,
               child: Tooltip(
