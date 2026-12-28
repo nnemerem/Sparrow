@@ -156,6 +156,7 @@ class AudioApiService {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 30),
     List<int> expectedStatus = const [200, 201, 202, 204],
+    void Function()? onRequestAttempt,
   }) async {
     final base = _configuredBaseUrl;
     if (base == null) {
@@ -174,6 +175,9 @@ class AudioApiService {
         if (body != null) 'Content-Type': 'application/json',
       });
     if (body != null) request.body = jsonEncode(body);
+    // Configuration, auth and request construction have all succeeded. From
+    // this point a lost response may hide a committed server-side mutation.
+    onRequestAttempt?.call();
     final response = await _send(request, timeout);
     if (!expectedStatus.contains(response.statusCode)) {
       if (response.statusCode == 401) clearCache();
@@ -479,6 +483,7 @@ class AudioApiService {
     required String outputPath,
     required int startMs,
     required int endMs,
+    void Function()? onRequestAttempt,
   }) async {
     final range = ReelTrimRange.milliseconds(startMs, endMs);
     final userId = _userId;
@@ -515,6 +520,7 @@ class AudioApiService {
         },
         timeout: const Duration(minutes: 15),
         expectedStatus: const [201],
+        onRequestAttempt: onRequestAttempt,
       );
       return ReelTrimmedMedia.fromJson(
         _jsonMap(response),

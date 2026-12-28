@@ -142,8 +142,33 @@ void main() {
       expect(trimmed.media.reference, 'supabase://reels/$outputPath');
     });
 
+    test('marks the exact request attempt when its response is lost', () async {
+      var attempts = 0;
+      var requests = 0;
+      final client = MockClient((_) async {
+        requests++;
+        throw http.ClientException('Connection lost after the request');
+      });
+      addTearDown(client.close);
+
+      await expectLater(
+        apiFor(client).trimReelVideo(
+          sourceReference: sourceReference,
+          outputPath: outputPath,
+          startMs: 1000,
+          endMs: 5000,
+          onRequestAttempt: () => attempts++,
+        ),
+        throwsA(isA<http.ClientException>()),
+      );
+
+      expect(attempts, 1);
+      expect(requests, 1);
+    });
+
     test('rejects cross-Reel paths and invalid ranges before HTTP', () async {
       var requests = 0;
+      var attempts = 0;
       final client = MockClient((_) async {
         requests++;
         return http.Response(jsonEncode(trimPayload()), 201);
@@ -158,6 +183,7 @@ void main() {
           outputPath: otherReelPath,
           startMs: 1000,
           endMs: 5000,
+          onRequestAttempt: () => attempts++,
         ),
         throwsArgumentError,
       );
@@ -167,10 +193,12 @@ void main() {
           outputPath: outputPath,
           startMs: 0,
           endMs: 91000,
+          onRequestAttempt: () => attempts++,
         ),
         throwsArgumentError,
       );
       expect(requests, 0);
+      expect(attempts, 0);
     });
 
     test('rejects mismatched success metadata and preserves safe API errors', () async {
@@ -213,6 +241,7 @@ void main() {
 
     test('reports missing media-service configuration without a request', () async {
       var requests = 0;
+      var attempts = 0;
       final client = MockClient((_) async {
         requests++;
         return http.Response('{}', 500);
@@ -224,6 +253,7 @@ void main() {
           outputPath: outputPath,
           startMs: 1000,
           endMs: 5000,
+          onRequestAttempt: () => attempts++,
         ),
         throwsA(
           isA<AudioApiException>().having(
@@ -234,6 +264,7 @@ void main() {
         ),
       );
       expect(requests, 0);
+      expect(attempts, 0);
     });
   });
 }

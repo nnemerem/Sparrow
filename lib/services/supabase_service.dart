@@ -350,6 +350,7 @@ class SupabaseService {
     required String bucket,
     required String path,
     required List<int> bytes,
+    void Function()? onUploadAttempt,
   }) async {
     final ownerId = currentUser?.id;
     if (ownerId == null) {
@@ -368,6 +369,9 @@ class SupabaseService {
       path: path,
     );
 
+    // Journal the exact validated path only after every local check and
+    // immediately before Storage can commit the object.
+    onUploadAttempt?.call();
     await client.storage.from(bucket).uploadBinary(
       path,
       Uint8List.fromList(bytes),

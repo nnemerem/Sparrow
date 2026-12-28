@@ -9,8 +9,10 @@ import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/media_service.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/utils/staged_media_journal.dart';
 import 'package:sparrow/core/models/audio/audio_asset.dart';
 import 'package:sparrow/core/models/reel_trim.dart';
 import 'package:sparrow/features/audio/audio_catalog_store.dart';
@@ -435,7 +437,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
     });
     unawaited(_controller?.pause());
 
-    final uploaded = <UploadedMedia>[];
+    final stagedMedia = StagedMediaJournal();
     var parentCreated = false;
     var parentWriteAttempted = false;
     try {
@@ -445,12 +447,20 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       }
       final reelId = const Uuid().v4();
       final sourceBytes = await _selectedVideo!.readAsBytes();
+      final sourcePath = '$currentUserId/$reelId/${const Uuid().v4()}';
+      late final MediaObjectReference sourceObject;
       final source = await SupabaseService().uploadMedia(
         bucket: SparrowConstants.bucketReels,
-        path: '$currentUserId/$reelId/${const Uuid().v4()}',
+        path: sourcePath,
         bytes: sourceBytes,
+        onUploadAttempt: () {
+          sourceObject = stagedMedia.stage(
+            bucket: SparrowConstants.bucketReels,
+            path: sourcePath,
+            ownerId: currentUserId,
+          );
+        },
       );
-      uploaded.add(source);
       if (source.spec.kind != MediaUploadKind.video) {
         throw const MediaValidationException('A reel requires a video file.');
       }
@@ -465,12 +475,18 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           outputPath: outputPath,
           startMs: trimRange.startMs,
           endMs: trimRange.endMs,
+          onRequestAttempt: () {
+            stagedMedia.stage(
+              bucket: SparrowConstants.bucketReels,
+              path: outputPath,
+              ownerId: currentUserId,
+            );
+          },
         );
-        // Track the output before deleting the source so every failure before
-        // the parent write attempts to clean up both objects.
-        uploaded.add(trimmed.media);
+        // A lost trim response still leaves the exact output path journaled.
+        // Forget the source only after Storage confirms its deletion.
         await SupabaseService().deleteFile(source.bucket, source.path);
-        uploaded.remove(source);
+        stagedMedia.confirmDeleted(sourceObject);
         video = trimmed.media;
         outputDuration = Duration(milliseconds: trimmed.durationMs);
       }
@@ -479,12 +495,19 @@ class _CreateReelScreenState extends State<CreateReelScreen>
       if (_selectedCover != null) {
         if (mounted) setState(() => _uploadStage = 'Uploading cover image…');
         final coverBytes = await _selectedCover!.readAsBytes();
+        final coverPath = '$currentUserId/$reelId/${const Uuid().v4()}';
         cover = await SupabaseService().uploadMedia(
           bucket: SparrowConstants.bucketReels,
-          path: '$currentUserId/$reelId/${const Uuid().v4()}',
+          path: coverPath,
           bytes: coverBytes,
+          onUploadAttempt: () {
+            stagedMedia.stage(
+              bucket: SparrowConstants.bucketReels,
+              path: coverPath,
+              ownerId: currentUserId,
+            );
+          },
         );
-        uploaded.add(cover);
         if (cover.spec.kind != MediaUploadKind.image) {
           throw const MediaValidationException('A reel cover must be an image.');
         }
@@ -523,9 +546,12 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           : parentWriteAttempted
               ? 'The reel insert result was not confirmed. Tap “Check status” to avoid creating a duplicate.'
               : 'Failed to share reel. ${e is AudioApiException || e is MediaValidationException ? e.toString() : 'Check your connection and try again.'}';
-      if (!parentWriteAttempted && uploaded.isNotEmpty) {
-        final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
-        if (cleanupError != null) message = '$message\n$cleanupError';
+      final cleanupFailures = await stagedMedia.cleanup(
+        parentWriteAttempted: parentWriteAttempted,
+        delete: SupabaseService().deleteFile,
+      );
+      if (cleanupFailures > 0) {
+        message = '$message\n$cleanupFailures uploaded file(s) could not be cleaned up. Retry or contact support.';
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
