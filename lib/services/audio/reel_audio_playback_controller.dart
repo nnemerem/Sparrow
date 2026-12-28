@@ -9,6 +9,7 @@ import '../audio_api_service.dart';
 import 'soloud_audio_player.dart';
 
 const int reelAudioDriftToleranceMs = 400;
+const Duration reelAudioOpenTimeout = Duration(seconds: 30);
 
 /// Owns the optional soundtrack for one Reel card. The native engine is shared,
 /// but this controller owns exactly one source and one requested parent grant.
@@ -16,11 +17,22 @@ class ReelAudioPlaybackController {
   ReelAudioPlaybackController({
     AudioApiService? api,
     SoLoudAudioPlayer? player,
+    Duration? openTimeout,
   })  : _api = api ?? AudioApiService(),
-        _player = player ?? SoLoudAudioPlayer();
+        _player = player ?? SoLoudAudioPlayer(),
+        _openTimeout = openTimeout ?? reelAudioOpenTimeout {
+    if (_openTimeout <= Duration.zero) {
+      throw ArgumentError.value(
+        _openTimeout,
+        'openTimeout',
+        'Must be greater than zero.',
+      );
+    }
+  }
 
   final AudioApiService _api;
   final SoLoudAudioPlayer _player;
+  final Duration _openTimeout;
 
   int _generation = 0;
   bool _disposed = false;
@@ -59,17 +71,29 @@ class ReelAudioPlaybackController {
     _reelId = reelId;
     _assetId = assetId;
 
-    final syncDone = _syncDone;
-    if (syncDone != null) await syncDone.future;
-    if (!_isCurrentOpen(generation)) return;
+    final stopwatch = Stopwatch()..start();
+    Future<T> beforeDeadline<T>(Future<T> Function() operation) {
+      final remaining = _openTimeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) {
+        return Future<T>.error(
+          TimeoutException('Reel soundtrack opening timed out.', _openTimeout),
+        );
+      }
+      return operation().timeout(remaining);
+    }
 
     try {
-      await _player.unload();
+      final syncDone = _syncDone;
+      if (syncDone != null) await beforeDeadline(() => syncDone.future);
       if (!_isCurrentOpen(generation)) return;
-      final playback = await _api.getPlayback(
-        assetId,
-        parentType: AudioParentType.reel,
-        parentId: reelId,
+      await beforeDeadline(() => _player.unload());
+      if (!_isCurrentOpen(generation)) return;
+      final playback = await beforeDeadline(
+        () => _api.getPlayback(
+          assetId,
+          parentType: AudioParentType.reel,
+          parentId: reelId,
+        ),
       );
       if (!_isCurrentOpen(generation)) return;
       final assetDurationMs = playback.asset.durationMs;
@@ -90,7 +114,9 @@ class ReelAudioPlaybackController {
         ),
         speed: normalizedSpeed,
       );
-      final loadedDuration = await _player.load(playback, project);
+      final loadedDuration = await beforeDeadline(
+        () => _player.load(playback, project),
+      );
       if (!_isCurrentOpen(generation)) return;
       final durationMs = loadedDuration.inMilliseconds;
       if (durationMs <= 0) {
@@ -98,14 +124,18 @@ class ReelAudioPlaybackController {
       }
       // Use decoded duration rather than trusting possibly stale metadata for
       // the native loop endpoints. Short sounds are restarted by sync instead.
-      await _player.setLoop(
-        enabled: true,
-        startMs: 0,
-        endMs: durationMs,
+      await beforeDeadline(
+        () => _player.setLoop(
+          enabled: true,
+          startMs: 0,
+          endMs: durationMs,
+        ),
       );
       if (!_isCurrentOpen(generation)) return;
-      await _player.seekTo(
-        reelAudioPositionForVideo(videoPositionMs, durationMs),
+      await beforeDeadline(
+        () => _player.seekTo(
+          reelAudioPositionForVideo(videoPositionMs, durationMs),
+        ),
       );
       if (!_isCurrentOpen(generation)) return;
       _speed = normalizedSpeed;
@@ -114,6 +144,10 @@ class ReelAudioPlaybackController {
       _error = null;
     } catch (error) {
       if (!_isCurrentOpen(generation)) return;
+      // Invalidate every continuation of this open before cleanup. In
+      // particular, a timed-out authorization/download must never finish late
+      // and mark the source ready after the UI restored the original track.
+      _generation++;
       _ready = false;
       _loading = false;
       _error = error;

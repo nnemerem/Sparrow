@@ -163,11 +163,13 @@ void main() {
 
   ReelAudioPlaybackController controllerFor(
     http.Client client,
-    FakeReelAudioPlayer player,
-  ) {
+    FakeReelAudioPlayer player, {
+    Duration? openTimeout,
+  }) {
     final controller = ReelAudioPlaybackController(
       api: apiFor(client),
       player: player,
+      openTimeout: openTimeout,
     );
     addTearDown(controller.close);
     addTearDown(client.close);
@@ -376,6 +378,87 @@ void main() {
     expect(controller.isLoading, isFalse);
     expect(controller.isReady, isFalse);
     expect(player.loadCount, 0);
+  });
+
+  test('authorization timeout restores fallback and ignores a late response', () async {
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    final client = MockClient((request) {
+      started.complete();
+      return response.future;
+    });
+    final player = FakeReelAudioPlayer();
+    final controller = controllerFor(
+      client,
+      player,
+      openTimeout: const Duration(milliseconds: 50),
+    );
+
+    final opening = controller.open(
+      reelId: 'reel-1',
+      assetId: 'asset-1',
+      videoPositionMs: 0,
+      speed: 1,
+    );
+    await started.future;
+    await opening;
+
+    expect(controller.hasError, isTrue);
+    expect(controller.isLoading, isFalse);
+    expect(controller.isReady, isFalse);
+    expect(player.loadCount, 0);
+    expect(
+      reelVideoVolume(
+        shouldPlay: true,
+        hasAttachedAudio: true,
+        audioFailed: controller.hasError,
+      ),
+      1,
+    );
+
+    response.complete(playbackResponse(asset('asset-1', 4000)));
+    await Future<void>.delayed(Duration.zero);
+    expect(player.loadCount, 0);
+    expect(controller.isReady, isFalse);
+  });
+
+  test('decode timeout cleans up and a late native completion stays stale', () async {
+    final client = MockClient(
+      (_) async => playbackResponse(asset('asset-1', 4000)),
+    );
+    final player = FakeReelAudioPlayer();
+    final loadGate = Completer<void>();
+    player.loadGate = loadGate;
+    final controller = controllerFor(
+      client,
+      player,
+      openTimeout: const Duration(milliseconds: 50),
+    );
+
+    final opening = controller.open(
+      reelId: 'reel-1',
+      assetId: 'asset-1',
+      videoPositionMs: 0,
+      speed: 1,
+    );
+    for (var index = 0; index < 10 && player.loadCount == 0; index++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(player.loadCount, 1);
+    await opening;
+
+    expect(controller.hasError, isTrue);
+    expect(controller.isReady, isFalse);
+    expect(controller.isPlaying, isFalse);
+    expect(player.unloadCount, 2);
+
+    loadGate.complete();
+    for (var index = 0; index < 5; index++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(controller.hasError, isTrue);
+    expect(controller.isReady, isFalse);
+    expect(controller.isPlaying, isFalse);
   });
 
   test('an ended short sound is restarted by synchronization', () async {
