@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:video_player/video_player.dart';
@@ -34,6 +35,8 @@ class ReelCard extends StatefulWidget {
   final ProfileTapCallback onProfileTap;
   final ReelSearchCallback onSearch;
   final ReelWatchedCallback onWatched;
+  @visibleForTesting
+  final ReelPlaybackController? playbackController;
 
   const ReelCard({
     super.key,
@@ -49,6 +52,7 @@ class ReelCard extends StatefulWidget {
     required this.onProfileTap,
     required this.onSearch,
     required this.onWatched,
+    this.playbackController,
   });
 
   @override
@@ -56,17 +60,15 @@ class ReelCard extends StatefulWidget {
 }
 
 class _ReelCardState extends State<ReelCard> {
-  late final ReelPlaybackController _playback;
+  late ReelPlaybackController _playback;
   bool _showControls = true;
   bool _reportedHighCompletion = false;
 
   @override
   void initState() {
     super.initState();
-    _playback = ReelPlaybackController(
-      onStateChanged: _handlePlaybackState,
-      onVideoChanged: _reportHighCompletion,
-    );
+    _playback = widget.playbackController ?? ReelPlaybackController();
+    _attachPlaybackCallbacks();
     _applyVisibility();
     unawaited(_loadPlayback());
   }
@@ -74,6 +76,15 @@ class _ReelCardState extends State<ReelCard> {
   @override
   void didUpdateWidget(covariant ReelCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.playbackController != oldWidget.playbackController) {
+      unawaited(_playback.dispose());
+      _playback = widget.playbackController ?? ReelPlaybackController();
+      _attachPlaybackCallbacks();
+      _reportedHighCompletion = false;
+      _applyVisibility();
+      unawaited(_loadPlayback());
+      return;
+    }
     _applyVisibility();
     if (widget.reel['id'] != oldWidget.reel['id'] ||
         widget.reel['video_url'] != oldWidget.reel['video_url'] ||
@@ -81,6 +92,12 @@ class _ReelCardState extends State<ReelCard> {
       _reportedHighCompletion = false;
       unawaited(_loadPlayback());
     }
+  }
+
+  void _attachPlaybackCallbacks() {
+    _playback
+      ..onStateChanged = _handlePlaybackState
+      ..onVideoChanged = _reportHighCompletion;
   }
 
   void _applyVisibility() {
