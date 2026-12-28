@@ -33,6 +33,7 @@ class FakeReelAudioPlayer extends SoLoudAudioPlayer {
   AudioPlayback? loadedPlayback;
   AudioProject? loadedProject;
   Completer<void>? loadGate;
+  Completer<void>? unloadGate;
   Object? playError;
   Object? unloadError;
 
@@ -128,6 +129,9 @@ class FakeReelAudioPlayer extends SoLoudAudioPlayer {
     loopEnabled = false;
     loopStartMs = null;
     loopEndMs = null;
+    final gate = unloadGate;
+    unloadGate = null;
+    if (gate != null) await gate.future;
   }
 
   @override
@@ -422,12 +426,13 @@ void main() {
     expect(controller.isReady, isFalse);
   });
 
-  test('decode timeout cleans up and a late native completion stays stale', () async {
+  test('decode timeout falls back without waiting for cleanup or late work', () async {
     final client = MockClient(
       (_) async => playbackResponse(asset('asset-1', 4000)),
     );
     final player = FakeReelAudioPlayer();
     final loadGate = Completer<void>();
+    final cleanupGate = Completer<void>();
     player.loadGate = loadGate;
     final controller = controllerFor(
       client,
@@ -445,14 +450,26 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
     expect(player.loadCount, 1);
-    await opening;
+    player.unloadGate = cleanupGate;
+    await opening.timeout(const Duration(milliseconds: 500));
 
     expect(controller.hasError, isTrue);
+    expect(controller.isLoading, isFalse);
     expect(controller.isReady, isFalse);
     expect(controller.isPlaying, isFalse);
     expect(player.unloadCount, 2);
+    expect(cleanupGate.isCompleted, isFalse);
+    expect(
+      reelVideoVolume(
+        shouldPlay: true,
+        hasAttachedAudio: true,
+        audioFailed: controller.hasError,
+      ),
+      1,
+    );
 
     loadGate.complete();
+    cleanupGate.complete();
     for (var index = 0; index < 5; index++) {
       await Future<void>.delayed(Duration.zero);
     }

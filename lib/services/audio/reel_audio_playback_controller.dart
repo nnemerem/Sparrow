@@ -151,11 +151,7 @@ class ReelAudioPlaybackController {
       _ready = false;
       _loading = false;
       _error = error;
-      try {
-        await _player.unload();
-      } catch (_) {
-        // Preserve the authorization/decoding failure for the UI fallback.
-      }
+      _cleanupFailedSource();
       debugPrint('Reel soundtrack could not be loaded: $error');
     }
   }
@@ -203,7 +199,7 @@ class ReelAudioPlaybackController {
     if (!_canSync(generation)) return;
     final durationMs = _player.duration.inMilliseconds;
     if (durationMs <= 0) {
-      await _failSync(generation, const FormatException('Invalid Reel audio duration.'));
+      _failSync(generation, const FormatException('Invalid Reel audio duration.'));
       return;
     }
     try {
@@ -228,7 +224,7 @@ class ReelAudioPlaybackController {
       }
     } catch (error) {
       if (generation == _generation && !_disposed) {
-        await _failSync(generation, error);
+        _failSync(generation, error);
       }
     }
   }
@@ -239,16 +235,26 @@ class ReelAudioPlaybackController {
   bool _isCurrentOpen(int generation) =>
       !_disposed && generation == _generation;
 
-  Future<void> _failSync(int generation, Object error) async {
+  void _failSync(int generation, Object error) {
     if (!_canSync(generation)) return;
     _ready = false;
     _error = error;
-    try {
-      await _player.unload();
-    } catch (_) {
-      // The original video track can still be restored by the caller.
-    }
+    _cleanupFailedSource();
     debugPrint('Reel soundtrack playback failed: $error');
+  }
+
+  void _cleanupFailedSource() {
+    // Start invalidation/release now, but never make the caller's fallback wait
+    // for a native stop, source disposal, or temporary-file deletion. The
+    // generation checks above prevent late work from becoming ready again.
+    final cleanup = _player.unload();
+    unawaited(() async {
+      try {
+        await cleanup;
+      } catch (error) {
+        debugPrint('Reel soundtrack cleanup failed: $error');
+      }
+    }());
   }
 
   Future<void> close() async {
