@@ -17,6 +17,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_debug_prerelease:
+        description: 'Publish a public prerelease with a direct sparrow-debug.apk download after all checks pass'
+        required: true
+        default: false
+        type: boolean
 
 defaults:
   run:
@@ -53,11 +58,13 @@ jobs:
       SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
 
   build:
-    name: Build downloadable test APK
+    name: Build debug APK
     needs: [supabase, dispose_auth]
     if: ${{ always() && inputs.dispose_auth_account != true && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      debug_artifact_id: ${{ steps.debug_artifact.outputs['artifact-id'] }}
 
     steps:
       - name: Checkout repository
@@ -165,7 +172,7 @@ jobs:
           set -o pipefail
           flutter analyze --no-pub --no-fatal-infos 2>&1 | tee analyze.log
 
-      - name: Run Flutter tests with the APK public configuration
+      - name: Run Flutter tests with the debug APK public configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -194,27 +201,28 @@ jobs:
           npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
           npm test --prefix supabase/tests
 
-      - name: Build release APK
+      - name: Build debug APK
         if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
-          flutter build apk --release --no-pub \
+          flutter build apk --debug --no-pub \
             --dart-define="SUPABASE_URL=$SUPABASE_URL" \
             --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
             2>&1 | tee build.log
-          test -s build/app/outputs/flutter-apk/app-release.apk
+          test -s build/app/outputs/flutter-apk/app-debug.apk
           mkdir -p artifacts
-          cp build/app/outputs/flutter-apk/app-release.apk artifacts/sparrow-test.apk
-          (cd artifacts && sha256sum sparrow-test.apk > SHA256SUMS)
+          cp build/app/outputs/flutter-apk/app-debug.apk artifacts/sparrow-debug.apk
+          (cd artifacts && sha256sum sparrow-debug.apk > SHA256SUMS)
 
-      - name: Upload downloadable test APK
+      - name: Upload debug APK artifact
+        id: debug_artifact
         if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sparrow-test-apk
+          name: sparrow-debug-apk
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
@@ -233,20 +241,78 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Summarize APK result
+      - name: Summarize debug APK result
         if: ${{ success() }}
         env:
           DATABASE_MODE: ${{ needs.supabase.outputs.mode }}
         run: |
           mode="${DATABASE_MODE:-not-run-automatic-build}"
           {
-            echo '## Sparrow Android test APK'
-            echo '- Download the **`sparrow-test-apk`** artifact from this run, extract it, and install **`sparrow-test.apk`** when this run produced it.'
-            echo '- Verify the APK with the included `SHA256SUMS` file when needed.'
+            echo '## Sparrow Android debug APK'
+            echo '- Download the **`sparrow-debug-apk`** artifact from this run, extract it, and install **`sparrow-debug.apk`** when this run produced it.'
+            echo '- When `publish_debug_prerelease` is enabled, see the **Publish direct debug APK** job for a direct download link that needs no ZIP extraction.'
+            echo '- Verify the APK with the included `SHA256SUMS` artifact file when needed.'
             echo "- Supabase migration mode: **$mode**."
             printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
-            echo '- Fork pull requests run source checks without repository secrets and do not produce an APK.'
-            echo '- This is a debug-signed test APK unless an optional local signing identity is supplied; it is not a Play Store release.'
+            echo '- Fork pull requests run source checks without repository secrets and do not produce an APK or release.'
+            echo '- This is an Android **debug** build signed with the default debug key; it is not a Play Store release.'
             echo '- Only the public Supabase URL and anon/publishable key were embedded. Privileged secrets were not sent to the Flutter build.'
             echo '- Device navigation, playback, Auth configuration, RLS, and media privacy still require on-device testing.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish_debug:
+    name: Publish direct debug APK
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_debug_prerelease == true && needs.build.result == 'success' }}
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download and verify the debug APK artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build.outputs.debug_artifact_id }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT_ID"
+          mkdir -p artifacts
+          gh api \
+            -H 'Accept: application/vnd.github+json' \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            > debug-artifact.zip
+          unzip -q debug-artifact.zip -d artifacts
+          test -s artifacts/sparrow-debug.apk
+          (cd artifacts && sha256sum -c SHA256SUMS)
+
+      - name: Publish public debug prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          apk="artifacts/sparrow-debug.apk"
+          short_sha="${GITHUB_SHA:0:12}"
+          tag="debug-${short_sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Debug release $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$tag" "$apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Sparrow Debug ${short_sha}" \
+            --prerelease \
+            --generate-notes
+          release_url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"
+          apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/sparrow-debug.apk"
+          {
+            echo '## Direct Sparrow Android debug APK'
+            echo "- [Download **sparrow-debug.apk** directly]($apk_url) — no ZIP extraction needed."
+            echo "- [Open the public debug prerelease]($release_url)."
+            echo '- This is a debug build signed with the default Android debug key, not a Play Store release.'
+            printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $release_url"
+          echo "Direct APK: $apk_url"
