@@ -17,6 +17,11 @@ on:
         required: true
         default: false
         type: boolean
+      publish_debug_prerelease:
+        description: 'Publish a public prerelease with a direct sparrow-debug.apk download after all checks pass'
+        required: true
+        default: false
+        type: boolean
       run_supabase_review:
         description: 'Run the separate migration review before a manual build; disable only for quick debug with apply_migrations=false'
         required: true
@@ -60,7 +65,7 @@ jobs:
   build:
     name: Build debug APK
     needs: [supabase, dispose_auth]
-    if: ${{ always() && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
+    if: ${{ !cancelled() && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -249,8 +254,8 @@ jobs:
           mode="${DATABASE_MODE:-not-run-automatic-build}"
           {
             echo '## Sparrow Android debug APK'
-            echo '- Push and pull request builds upload the **`sparrow-debug-apk`** artifact with **`sparrow-debug.apk`** and `SHA256SUMS`.'
-            echo '- A manual workflow dispatch is the public-release opt-in: after this job succeeds, **Publish direct debug APK** creates a prerelease with a direct APK link and no ZIP extraction.'
+            echo '- Download the **`sparrow-debug-apk`** artifact with **`sparrow-debug.apk`** and `SHA256SUMS` when this run produced it.'
+            echo '- When `publish_debug_prerelease` is enabled, **Publish direct debug APK** creates a public prerelease with a direct APK link and no ZIP extraction after all checks pass.'
             echo '- Verify the APK with the included `SHA256SUMS` artifact file when needed.'
             echo "- Supabase migration mode: **$mode**."
             printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
@@ -263,7 +268,7 @@ jobs:
   publish_debug:
     name: Publish direct debug APK
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.publish_debug_prerelease == true || inputs.publish_debug_prerelease == 'true') && needs.build.result == 'success' }}
     permissions:
       actions: read
       contents: write
