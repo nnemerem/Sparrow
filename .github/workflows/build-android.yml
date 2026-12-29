@@ -42,10 +42,10 @@ concurrency:
 jobs:
   supabase:
     name: Review or apply Supabase migrations
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account != true && (inputs.run_supabase_review == true || inputs.apply_migrations == true) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (inputs.run_supabase_review == true || inputs.run_supabase_review == 'true' || inputs.apply_migrations == true || inputs.apply_migrations == 'true') }}
     uses: ./.github/workflows/supabase-deploy.yml
     with:
-      apply_migrations: ${{ inputs.apply_migrations }}
+      apply_migrations: ${{ inputs.apply_migrations == true || inputs.apply_migrations == 'true' }}
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
@@ -54,10 +54,10 @@ jobs:
 
   dispose_auth:
     name: Dispose one reviewed Supabase Auth account
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account == true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.dispose_auth_account == true || inputs.dispose_auth_account == 'true') }}
     uses: ./.github/workflows/supabase-auth-disposal.yml
     with:
-      confirm_dispose: ${{ inputs.dispose_auth_account }}
+      confirm_dispose: ${{ inputs.dispose_auth_account == true || inputs.dispose_auth_account == 'true' }}
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
@@ -65,7 +65,7 @@ jobs:
   build:
     name: Build debug APK
     needs: [supabase, dispose_auth]
-    if: ${{ always() && inputs.dispose_auth_account != true && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
+    if: ${{ always() && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -268,7 +268,7 @@ jobs:
   publish_debug:
     name: Publish direct debug APK
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_debug_prerelease == true && needs.build.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish_debug_prerelease == true || inputs.publish_debug_prerelease == 'true') && needs.build.result == 'success' }}
     permissions:
       actions: read
       contents: write
