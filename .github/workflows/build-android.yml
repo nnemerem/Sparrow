@@ -17,11 +17,6 @@ on:
         required: true
         default: false
         type: boolean
-      publish_debug_prerelease:
-        description: 'Publish a public prerelease with a direct sparrow-debug.apk download after all checks pass'
-        required: true
-        default: false
-        type: boolean
       run_supabase_review:
         description: 'Run the separate migration review before a manual build; disable only for quick debug with apply_migrations=false'
         required: true
@@ -254,8 +249,8 @@ jobs:
           mode="${DATABASE_MODE:-not-run-automatic-build}"
           {
             echo '## Sparrow Android debug APK'
-            echo '- Download the **`sparrow-debug-apk`** artifact from this run, extract it, and install **`sparrow-debug.apk`** when this run produced it.'
-            echo '- When `publish_debug_prerelease` is enabled, see the **Publish direct debug APK** job for a direct download link that needs no ZIP extraction.'
+            echo '- Push and pull request builds upload the **`sparrow-debug-apk`** artifact with **`sparrow-debug.apk`** and `SHA256SUMS`.'
+            echo '- A manual workflow dispatch is the public-release opt-in: after this job succeeds, **Publish direct debug APK** creates a prerelease with a direct APK link and no ZIP extraction.'
             echo '- Verify the APK with the included `SHA256SUMS` artifact file when needed.'
             echo "- Supabase migration mode: **$mode**."
             printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
@@ -268,7 +263,7 @@ jobs:
   publish_debug:
     name: Publish direct debug APK
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish_debug_prerelease == true || inputs.publish_debug_prerelease == 'true') && needs.build.result == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.build.result == 'success' }}
     permissions:
       actions: read
       contents: write
