@@ -22,6 +22,11 @@ on:
         required: true
         default: false
         type: boolean
+      run_supabase_review:
+        description: 'Run the separate migration review before a manual build; disable only for quick debug with apply_migrations=false'
+        required: true
+        default: true
+        type: boolean
 
 defaults:
   run:
@@ -37,7 +42,7 @@ concurrency:
 jobs:
   supabase:
     name: Review or apply Supabase migrations
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account != true }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account != true && (inputs.run_supabase_review == true || inputs.apply_migrations == true) }}
     uses: ./.github/workflows/supabase-deploy.yml
     with:
       apply_migrations: ${{ inputs.apply_migrations }}
