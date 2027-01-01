@@ -13,6 +13,7 @@ import 'package:sparrow/services/conversation_service.dart';
 import 'package:sparrow/core/utils/conversation_filter.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
+import 'package:sparrow/core/utils/conversation_pin.dart';
 
 class DmsListScreen extends StatefulWidget {
   const DmsListScreen({super.key});
@@ -53,6 +54,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
             participants:conversation_participants!inner (
               user_id,
               request_status,
+              pinned_at,
               profiles:user_id (id, username, display_name, avatar_url)
             ),
             last_message:messages!conversation_id (
@@ -70,7 +72,8 @@ class _DmsListScreenState extends State<DmsListScreen> {
 
       if (mounted) {
         setState(() {
-          _conversations = List<Map<String, dynamic>>.from(response);
+          _conversations = List<Map<String, dynamic>>.from(response)
+            ..sort((a, b) => compareConversationsPinnedFirst(a, b, currentUserId));
           _unreadCounts
             ..clear()
             ..addAll(unread);
@@ -265,6 +268,73 @@ class _DmsListScreenState extends State<DmsListScreen> {
     );
   }
 
+  void _showConversationActions(Map<String, dynamic> conversation) {
+    final currentUserId = SupabaseService().currentUser?.id;
+    final id = conversation['id'] as String?;
+    if (id == null) return;
+    final pinned = isConversationPinned(conversation, currentUserId);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: BoxDecoration(
+          color: SparrowColors.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: SparrowColors.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              ListTile(
+                leading: Icon(
+                  pinned ? Icons.push_pin_outlined : Icons.push_pin,
+                  color: SparrowColors.textPrimary,
+                ),
+                title: Text(
+                  pinned ? 'Unpin chat' : 'Pin chat',
+                  style: const TextStyle(color: SparrowColors.textPrimary),
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _togglePin(id, !pinned);
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _togglePin(String conversationId, bool pinned) async {
+    try {
+      await SupabaseService().setConversationPinned(conversationId, pinned);
+      await _loadConversations();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(pinned ? 'Could not pin the chat' : 'Could not unpin the chat'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   void _showMessageRequestsSheet(List<Map<String, dynamic>> requests) {
     showModalBottomSheet<void>(
       context: context,
@@ -402,10 +472,20 @@ class _DmsListScreenState extends State<DmsListScreen> {
                 color: SparrowColors.textTertiary,
               ),
             ),
+      onLongPress: () => _showConversationActions(conversation),
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (isConversationPinned(conversation, currentUserId))
+            const Padding(
+              padding: EdgeInsets.only(bottom: 2),
+              child: Icon(
+                Icons.push_pin,
+                size: 14,
+                color: SparrowColors.textTertiary,
+              ),
+            ),
           if (lastMessage != null)
             Text(
               _formatTimestamp(lastMessage['created_at'] as String),

@@ -2580,6 +2580,14 @@ class SupabaseService {
     });
   }
 
+  /// Pin or unpin a conversation for the signed-in user only.
+  Future<void> setConversationPinned(String conversationId, bool pinned) async {
+    await client.rpc('set_sparrow_conversation_pin', params: {
+      'p_conversation_id': conversationId,
+      'p_pinned': pinned,
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Content Moderation — Reports
   // ---------------------------------------------------------------------------
