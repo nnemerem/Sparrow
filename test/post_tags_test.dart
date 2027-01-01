@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 
-Map<String, dynamic> postWithTags(List<Map<String, dynamic>> tags) => {
+Map<String, dynamic> postWithTags(List<dynamic> tags) => {
       'id': 'p1',
       'user_id': 'author',
       'post_tags': tags,
