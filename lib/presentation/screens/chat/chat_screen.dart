@@ -17,6 +17,8 @@ import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/presentation/components/group_info_sheet.dart';
 import 'package:sparrow/presentation/components/message_request_banner.dart';
+import 'package:sparrow/presentation/components/forward_message_sheet.dart';
+import 'package:sparrow/core/utils/message_forward.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -54,6 +56,9 @@ class _ChatScreenState extends State<ChatScreen> {
   // Message being edited (null = not editing)
   String? _editingMessageId;
   final TextEditingController _editController = TextEditingController();
+
+  // Original author names for forwarded messages, keyed by profile id.
+  final Map<String, String> _forwardedNames = {};
 
   // Reply target (null = not replying)
   Map<String, dynamic>? _replyTarget;
@@ -133,6 +138,8 @@ class _ChatScreenState extends State<ChatScreen> {
           .order('created_at', ascending: true)
           .limit(50);
 
+      _loadForwardedNames(List<Map<String, dynamic>>.from(msgResponse));
+
       if (mounted) {
         setState(() {
           _messages = List<Map<String, dynamic>>.from(msgResponse);
@@ -162,6 +169,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // Merge by id: stream events may carry changed rows only, so
         // replacing the list would drop history.
         final incoming = List<Map<String, dynamic>>.from(data);
+        _loadForwardedNames(incoming);
         for (final msg in incoming) {
           final idx = _messages.indexWhere((m) => m['id'] == msg['id']);
           if (idx == -1) {
@@ -328,6 +336,15 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (canForwardMessage(message))
+                ListTile(
+                  leading: const Icon(Icons.forward, color: SparrowColors.primary),
+                  title: const Text('Forward', style: TextStyle(color: SparrowColors.textPrimary)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _showForwardSheet(message);
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.reply, color: SparrowColors.primary),
                 title: const Text('Reply', style: TextStyle(color: SparrowColors.textPrimary)),
@@ -374,6 +391,64 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
+  }
+
+  void _showForwardSheet(Map<String, dynamic> message) {
+    final messageId = message['id'] as String?;
+    if (messageId == null) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => ForwardMessageSheet(
+        messageId: messageId,
+        currentConversationId: widget.conversationId,
+        onForwarded: (count) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                count == 1 ? 'Forwarded to 1 chat' : 'Forwarded to $count chats',
+              ),
+              backgroundColor: SparrowColors.success,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Resolve display names for `forwarded_from_id` so bubbles can credit the
+  /// original author. Streamed rows carry no embedded profile, so names are
+  /// fetched once per unknown id.
+  Future<void> _loadForwardedNames(List<Map<String, dynamic>> messages) async {
+    final unknown = <String>{};
+    for (final message in messages) {
+      final id = message['forwarded_from_id'];
+      if (id is String && id.isNotEmpty && !_forwardedNames.containsKey(id)) {
+        unknown.add(id);
+      }
+    }
+    if (unknown.isEmpty) return;
+    try {
+      final response = await SupabaseService()
+          .client
+          .from(SparrowConstants.tableProfiles)
+          .select('id, username')
+          .inFilter('id', unknown.toList());
+      if (!mounted) return;
+      setState(() {
+        for (final row in response) {
+          final id = row['id'] as String?;
+          if (id == null) continue;
+          _forwardedNames[id] = (row['username'] as String? ?? '').trim();
+        }
+      });
+    } catch (_) {
+      // A missing name only degrades the label to "Forwarded".
+    }
   }
 
   void _startEditing(Map<String, dynamic> message) {
@@ -720,6 +795,23 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (message['forwarded_from_id'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          forwardedLabel(
+                            username: _forwardedNames[
+                                message['forwarded_from_id'] as String?],
+                          ),
+                          style: TextStyle(
+                            color: isOwn
+                                ? SparrowColors.textOnPrimary.withValues(alpha: 0.8)
+                                : SparrowColors.textPrimary.withValues(alpha: 0.8),
+                            fontSize: 11,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ),
                     if (messageType == 'image') _buildImageMessage(message) else ...[
                       if (_replyTarget?['id'] == messageId && !isOwn)
                         Text(

@@ -2588,6 +2588,19 @@ class SupabaseService {
     });
   }
 
+  /// Copy a text message into other conversations the caller participates in.
+  /// Returns how many conversations received a copy.
+  Future<int> forwardMessage(
+    String messageId,
+    List<String> conversationIds,
+  ) async {
+    final response = await client.rpc('forward_sparrow_message', params: {
+      'p_message_id': messageId,
+      'p_destination_conversation_ids': conversationIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
+  }
+
   // ---------------------------------------------------------------------------
   // Content Moderation — Reports
   // ---------------------------------------------------------------------------
