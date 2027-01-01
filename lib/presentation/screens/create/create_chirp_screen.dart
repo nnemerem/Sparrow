@@ -7,6 +7,8 @@ import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/core/utils/post_tags.dart';
+import 'package:sparrow/presentation/components/tag_people_sheet.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/services/chirp_draft_service.dart';
@@ -30,6 +32,7 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
   bool _isSavingDraft = false;
   String? _activeDraftId;
   List<Map<String, dynamic>> _drafts = [];
+  final List<TaggedPerson> _taggedPeople = [];
   final ImagePicker _picker = ImagePicker();
   Timer? _draftSaveTimer;
   bool _suspendAutoSave = false;
@@ -412,6 +415,21 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
       });
       parentCreated = true;
 
+      // Tags are saved after the post exists. A failure here is reported but
+      // must not delete the published post: the caption and media are already
+      // live, so the composer says so instead of pretending nothing happened.
+      var tagsSaved = true;
+      if (_taggedPeople.isNotEmpty) {
+        try {
+          await SupabaseService().setPostTags(
+            postId,
+            _taggedPeople.map((person) => person.id).toList(),
+          );
+        } catch (_) {
+          tagsSaved = false;
+        }
+      }
+
       final publishedDraftId = _activeDraftId;
       if (publishedDraftId != null) {
         await ChirpDraftService.instance.deleteDraft(publishedDraftId);
@@ -421,8 +439,12 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Chirp shared successfully!'),
+          SnackBar(
+            content: Text(
+              tagsSaved
+                  ? 'Chirp shared successfully!'
+                  : 'Chirp shared, but the tags could not be saved. Edit the post to tag people.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -628,7 +650,56 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
+
+                  // People tags
+                  InkWell(
+                    onTap: _isPosting ? null : _pickTaggedPeople,
+                    borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusMedium),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        children: [
+                          SvgPicture.asset(
+                            'assets/icons/tag.svg',
+                            width: 20,
+                            height: 20,
+                            colorFilter: ColorFilter.mode(
+                              SparrowColors.textTertiary,
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Text(
+                              _taggedPeople.isEmpty
+                                  ? 'Tag people'
+                                  : _taggedPeople
+                                      .map((person) => '@${person.username}')
+                                      .join(', '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _taggedPeople.isEmpty
+                                    ? SparrowColors.textTertiary
+                                    : SparrowColors.textPrimary,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                          if (_taggedPeople.isNotEmpty)
+                            Text(
+                              '${_taggedPeople.length}/$maxPostTags',
+                              style: const TextStyle(
+                                color: SparrowColors.textTertiary,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
 
                   // Hashtag suggestions
                   _buildHashtagSuggestions(),
@@ -641,6 +712,23 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _pickTaggedPeople() async {
+    final selected = await showModalBottomSheet<List<TaggedPerson>>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => TagPeopleSheet(
+        selected: _taggedPeople,
+        onDone: (people) => Navigator.of(context).pop(people),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() => _taggedPeople
+      ..clear()
+      ..addAll(selected));
+    _scheduleAutoSave();
   }
 
   Widget _buildHashtagSuggestions() {

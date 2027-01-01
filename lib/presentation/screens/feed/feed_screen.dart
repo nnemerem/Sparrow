@@ -317,7 +317,8 @@ class _FeedScreenState extends State<FeedScreen>
                 profiles:user_id (id, username, display_name, avatar_url),
                 flutters:post_likes (count),
                 comments:post_comments (count),
-                is_liked:post_likes (user_id)
+                is_liked:post_likes (user_id),
+                post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
               ''')
               .inFilter('user_id', accountIds.toList());
           final after = request.after;

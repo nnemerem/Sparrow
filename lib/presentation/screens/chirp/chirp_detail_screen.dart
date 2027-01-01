@@ -217,7 +217,8 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             profiles:user_id (id, username, display_name, avatar_url),
             flutters:post_likes (count),
             comments:post_comments (count),
-            is_liked:post_likes (user_id)
+            is_liked:post_likes (user_id),
+            post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
           ''')
           .eq('id', widget.chirpId)
           .single();

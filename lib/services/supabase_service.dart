@@ -2588,6 +2588,24 @@ class SupabaseService {
     });
   }
 
+  /// Replace the set of people tagged on one of your posts. Returns how many
+  /// tags were stored.
+  Future<int> setPostTags(String postId, List<String> userIds) async {
+    final response = await client.rpc('set_sparrow_post_tags', params: {
+      'p_post_id': postId,
+      'p_user_ids': userIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
+  }
+
+  /// Remove one tag: the post author, or the tagged person themselves.
+  Future<void> removePostTag(String postId, String userId) async {
+    await client.rpc('remove_sparrow_post_tag', params: {
+      'p_post_id': postId,
+      'p_user_id': userId,
+    });
+  }
+
   /// Turn sharing of your activity status on or off for everyone else.
   Future<void> setActivityVisibility(bool visible) async {
     await client.rpc('set_sparrow_activity_visibility', params: {
