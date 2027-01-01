@@ -121,13 +121,14 @@ class _ForwardMessageSheetState extends State<ForwardMessageSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: SparrowColors.surface,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(SparrowConstants.borderRadiusXLarge),
-        ),
+    // Material (not a decorated Container) so ListTile ink and backgrounds
+    // paint on this surface instead of being hidden behind it.
+    return Material(
+      color: SparrowColors.surface,
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(SparrowConstants.borderRadiusXLarge),
       ),
+      clipBehavior: Clip.antiAlias,
       child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

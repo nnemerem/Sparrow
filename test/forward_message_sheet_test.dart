@@ -84,14 +84,16 @@ void main() {
     expect(reported, 2);
   });
 
-  testWidgets('reports an empty inbox and a failed forward', (tester) async {
+  testWidgets('reports an empty inbox', (tester) async {
     await pumpSheet(
       tester,
       loadConversations: () async => [conversation('source', 'Current chat')],
       forward: (_, __) async => 0,
     );
     expect(find.text('No other conversations to forward to'), findsOneWidget);
+  });
 
+  testWidgets('reports a failed forward and keeps the selection', (tester) async {
     await pumpSheet(
       tester,
       loadConversations: () async => [conversation('direct', 'Cara')],
