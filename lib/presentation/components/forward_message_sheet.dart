@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/utils/message_forward.dart';
 import 'package:sparrow/services/supabase_service.dart';
-import 'package:sparrow/theme/colors.dart';
+import 'package:sparrow/config/theme.dart';
 
 /// Sheet that picks one or more conversations to forward a text message into.
 ///

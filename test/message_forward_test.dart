@@ -109,7 +109,11 @@ void main() {
         {'user_id': 'me', 'request_status': 'accepted'},
         {'user_id': 'dan', 'profiles': {'username': 'dan'}},
       ]),
-      conversation('malformed', participants: 'nope'),
+      {
+        'id': 'malformed',
+        'is_group': false,
+        'participants': 'nope',
+      },
     ];
 
     test('lists only conversations the user can write into', () {

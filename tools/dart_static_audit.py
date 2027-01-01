@@ -120,6 +120,12 @@ def pubspec_packages():
     return deps | {'flutter'}
 
 
+def own_package_name():
+    with open(os.path.join(ROOT, 'pubspec.yaml')) as f:
+        m = re.search(r'^name:\s*(\S+)', f.read(), re.M)
+    return m.group(1) if m else ''
+
+
 def theme_import_ok(path, src):
     for m in re.finditer(r"^import\s+'([^']+\.dart)'", src, re.M):
         imp = m.group(1)
@@ -296,6 +302,22 @@ def check_file(path, packages, violations):
                     f'{rel}:{i + 1}: user-visible string contains '
                     f'infrastructure language ({word!r}) — use production-safe '
                     f'copy')
+
+    # Local import targets must exist. `flutter analyze` catches these, but the
+    # audit runs where no Dart SDK is installed, so check them here too.
+    own = own_package_name()
+    for m in re.finditer(r"""^\s*(?:import|export|part)\s+'([^']+\.dart)'""", src, re.M):
+        imp = m.group(1)
+        if imp.startswith('package:'):
+            prefix = f'package:{own}/'
+            if not imp.startswith(prefix):
+                continue
+            target = os.path.join(ROOT, 'lib', imp[len(prefix):])
+        else:
+            target = os.path.normpath(os.path.join(os.path.dirname(path), imp))
+        if not os.path.exists(target):
+            line = src.count('\n', 0, m.start()) + 1
+            violations.append(f'{rel}:{line}: import target does not exist: {imp}')
 
     # CachedNetworkImage positional guard
     for m in re.finditer(r'CachedNetworkImage\(', code):
