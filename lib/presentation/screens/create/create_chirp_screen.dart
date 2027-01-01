@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/services/chirp_draft_service.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
 
 class CreateChirpScreen extends StatefulWidget {
   const CreateChirpScreen({super.key});
@@ -366,50 +368,50 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
       _uploadProgress = 0;
     });
 
+    final uploaded = <UploadedMedia>[];
+    var parentCreated = false;
+    var parentWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
-      if (currentUserId == null) return;
-
-      // Upload all media files
+      if (currentUserId == null) {
+        throw StateError('Sign in before sharing a chirp.');
+      }
+      final postId = const Uuid().v4();
       final mediaList = <Map<String, dynamic>>[];
       for (int i = 0; i < _selectedFiles.length; i++) {
         final file = _selectedFiles[i];
         final bytes = await file.readAsBytes();
-        final extension = file.path.split('.').last.toLowerCase();
-        final isVideo = ['mp4', 'mov', 'avi', 'mkv'].contains(extension);
-        final fileName = '${currentUserId}_${DateTime.now().millisecondsSinceEpoch}_$i.${isVideo ? 'mp4' : 'jpg'}';
-
-        final url = await SupabaseService().uploadFile(
+        final item = await SupabaseService().uploadMedia(
           bucket: SparrowConstants.bucketChirps,
-          path: fileName,
+          path: '$currentUserId/$postId/${const Uuid().v4()}',
           bytes: bytes,
-          contentType: isVideo ? 'video/mp4' : 'image/jpeg',
         );
-
-        if (url != null) {
-          mediaList.add({
-            'url': url,
-            'type': isVideo ? 'video' : 'image',
-            'order': i,
-            if (_altTextControllers[file.path]?.text.trim().isNotEmpty == true)
-              'alt_text': _altTextControllers[file.path]!.text.trim(),
-          });
-        }
+        uploaded.add(item);
+        mediaList.add({
+          'url': item.reference,
+          'type': item.spec.typeName,
+          'order': i,
+          if (_altTextControllers[file.path]?.text.trim().isNotEmpty == true)
+            'alt_text': _altTextControllers[file.path]!.text.trim(),
+        });
         if (mounted) setState(() => _uploadProgress = (i + 1) / _selectedFiles.length);
       }
 
-      // Create chirp
+      // Once the write is attempted, an error can be ambiguous: the server may
+      // have committed before a response was lost. Retain media in that case;
+      // cleanup is safe only for failures before this boundary.
+      parentWriteAttempted = true;
       await SupabaseService().client.from(SparrowConstants.tableChirps).insert({
+        'id': postId,
         'user_id': currentUserId,
         'caption': _captionController.text.trim(),
         'location': _locationController.text.trim().isEmpty ? null : _locationController.text.trim(),
         'media': mediaList,
-        'post_type': mediaList.length > 1 ? 'carousel' : (mediaList.first['type'] == 'video' ? 'video' : 'image'),
+        'post_type': mediaList.length > 1 ? 'carousel' : mediaList.first['type'],
         'created_at': DateTime.now().toIso8601String(),
       });
+      parentCreated = true;
 
-      // Update user posts count
-      await SupabaseService().client.rpc('increment_posts_count', params: {'user_id': currentUserId});
       final publishedDraftId = _activeDraftId;
       if (publishedDraftId != null) {
         await ChirpDraftService.instance.deleteDraft(publishedDraftId);
@@ -427,14 +429,22 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
         context.pop();
       }
     } catch (e) {
+      var message = parentCreated
+          ? 'Chirp was shared, but local draft cleanup needs attention: $e'
+          : 'Failed to chirp: $e';
+      if (!parentWriteAttempted && uploaded.isNotEmpty) {
+        final cleanupError = await SupabaseService().cleanupUploadedMedia(uploaded);
+        if (cleanupError != null) message = '$message\n$cleanupError';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to chirp: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: SparrowColors.error,
             behavior: SnackBarBehavior.floating,
           ),
         );
+        if (parentCreated) context.pop();
       }
     } finally {
       if (mounted) {

@@ -62,15 +62,9 @@ class _ReportScreenState extends State<ReportScreen> {
     setState(() => _isSubmitting = true);
 
     try {
-      if (GuestMode.isGuestMode) {
+      if (GuestMode.isGuestMode || SupabaseService().currentUser == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please sign in to report content'),
-              backgroundColor: SparrowColors.error,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          GuestMode.showAuthRequired(context, 'report content');
         }
         return;
       }
@@ -111,7 +105,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isGuest = GuestMode.isGuestMode;
+    final isGuest = GuestMode.isGuestMode || SupabaseService().currentUser == null;
 
     return Scaffold(
       backgroundColor: SparrowColors.background,
@@ -219,7 +213,7 @@ class _ReportScreenState extends State<ReportScreen> {
           ),
           const SizedBox(height: 24),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => GuestMode.showAuthRequired(context, 'report content'),
             style: ElevatedButton.styleFrom(
               backgroundColor: SparrowColors.primary,
               padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),

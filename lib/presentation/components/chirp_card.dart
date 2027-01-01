@@ -1,16 +1,20 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:sparrow/presentation/components/flutters_list_sheet.dart';
-import 'package:sparrow/presentation/components/double_tap_flutter_burst.dart';
-import 'package:sparrow/presentation/components/animated_action_button.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'package:video_player/video_player.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
+import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
+import 'package:sparrow/core/utils/social_feed_format.dart';
+import 'package:sparrow/presentation/components/animated_action_button.dart';
+import 'package:sparrow/presentation/components/double_tap_flutter_burst.dart';
+import 'package:sparrow/presentation/components/flutters_list_sheet.dart';
+import 'package:sparrow/services/media_video_service.dart';
 
 typedef FlutterCallback = void Function(String chirpId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String chirpId);
@@ -38,103 +42,128 @@ class ChirpCard extends StatelessWidget {
     required this.onTap,
   });
 
+  String get _chirpId => chirp['id']?.toString() ?? '';
+
   @override
   Widget build(BuildContext context) {
-    final profile = chirp['profiles'] as Map<String, dynamic>?;
-    final mediaUrls = _getMediaUrls();
-    final isCarousel = mediaUrls.length > 1;
-    final fluttersCount = _getFluttersCount();
-    final commentsCount = _getCommentsCount();
+    final profile = chirp['profiles'] is Map
+        ? Map<String, dynamic>.from(chirp['profiles'] as Map)
+        : null;
+    final mediaItems = _getMediaItems();
+    final fluttersCount = relationCount(chirp['likes'] ?? chirp['flutters']);
+    final commentsCount = relationCount(chirp['comments']);
     final isLiked = _getIsLiked();
     final caption = chirp['caption'] as String?;
     final location = chirp['location'] as String?;
     final createdAt = chirp['created_at'] as String?;
 
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
+      margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: SparrowColors.background,
+        color: context.socialBackground,
         border: Border(
-          bottom: BorderSide(color: SparrowColors.divider, width: 0.5),
+          bottom: BorderSide(color: context.socialBorder, width: 0.5),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header
-          _buildHeader(context, profile, location, createdAt),
-
-          // Media (image/video/carousel)
-          _buildMedia(context, mediaUrls, isCarousel),
-
-          // Actions
-          _buildActions(context, fluttersCount, commentsCount, isLiked),
-
-          // Flutters count
+          _buildHeader(context, profile, location),
+          if (mediaItems.isNotEmpty)
+            mediaItems.length > 1
+                ? _CarouselMedia(
+                    items: mediaItems,
+                    aspectRatio: _mediaAspectRatio(mediaItems.first),
+                    onTap: onTap,
+                    onDoubleTap: _onMediaDoubleTap,
+                    mediaBuilder: (item) => _buildMediaContent(context, item),
+                  )
+                : AspectRatio(
+                    aspectRatio: _mediaAspectRatio(mediaItems.first),
+                    child: DoubleTapFlutterBurst(
+                      onTap: onTap,
+                      onDoubleTap: _onMediaDoubleTap,
+                      child: _buildMediaContent(context, mediaItems.first),
+                    ),
+                  ),
+          _buildActions(context, isLiked),
           if (fluttersCount > 0) _buildFluttersCount(context, fluttersCount),
-
-          // Caption
-          if (caption != null && caption.isNotEmpty) _buildCaption(context, profile, caption),
-
-          // Comments preview
+          if (caption != null && caption.trim().isNotEmpty)
+            _ExpandableCaption(
+              username: profile?['username']?.toString() ?? 'Unknown',
+              caption: caption,
+              onUsernameTap: () => _openProfile(context, profile),
+            ),
           if (commentsCount > 0) _buildCommentsPreview(context, commentsCount),
-
-          // Timestamp
           if (createdAt != null) _buildTimestamp(context, createdAt),
         ],
       ),
     );
   }
 
-  List<String> _getMediaUrls() {
-    final media = chirp['media'] as List<dynamic>?;
-    if (media == null) return [];
-
+  List<Map<String, dynamic>> _getMediaItems() {
+    final media = chirp['media'] as List?;
+    if (media == null) return const [];
     return media
-        .where((m) => m['url'] != null && m['url'].toString().isNotEmpty)
-        .map((m) => m['url'] as String)
+        .where((item) => item is Map)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .where((item) => item['url']?.toString().isNotEmpty == true)
         .toList();
   }
 
-  int _getFluttersCount() => relationCount(chirp['likes'] ?? chirp['flutters']);
+  bool _getIsLiked() => chirp['is_liked'] is List && (chirp['is_liked'] as List).isNotEmpty;
 
-  int _getCommentsCount() => relationCount(chirp['comments']);
-
-  bool _getIsLiked() {
-    final isLiked = chirp['is_liked'];
-    if (isLiked is List) {
-      return isLiked.isNotEmpty;
+  double _mediaAspectRatio(Map<String, dynamic> item) {
+    final width = _numericValue(item['width']);
+    final height = _numericValue(item['height']);
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return 1;
     }
-    return false;
+    // Feed media is capped to Instagram's common 4:5 portrait and 1.91:1
+    // landscape bounds rather than allowing extreme aspect ratios.
+    return (width / height).clamp(0.8, 1.91).toDouble();
+  }
+
+  double? _numericValue(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '');
+  }
+
+  void _onMediaDoubleTap() {
+    if (!_getIsLiked() && _chirpId.isNotEmpty) onFlutter(_chirpId, false);
+  }
+
+  void _openProfile(BuildContext context, Map<String, dynamic>? profile) {
+    final username = profile?['username']?.toString();
+    if (username != null && username.isNotEmpty) context.push('/user/$username');
   }
 
   Widget _buildHeader(
     BuildContext context,
     Map<String, dynamic>? profile,
     String? location,
-    String? createdAt,
   ) {
+    final username = profile?['username']?.toString() ?? '';
+    final initial = username.isEmpty ? '?' : username[0].toUpperCase();
+    final avatarUrl = profile?['avatar_url']?.toString();
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
       child: Row(
         children: [
-          // Avatar
           GestureDetector(
-            onTap: () {
-              final username = profile?['username'] as String?;
-              if (username != null) context.go('/user/$username');
-            },
+            onTap: () => _openProfile(context, profile),
             child: CircleAvatar(
               radius: SparrowConstants.avatarSizeMedium / 2,
-              backgroundColor: SparrowColors.surfaceVariant,
-              backgroundImage: profile?['avatar_url'] != null
-                  ? CachedNetworkImageProvider(profile!['avatar_url'])
+              backgroundColor: context.socialElevatedSurface,
+              backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
+                  ? CachedNetworkImageProvider(avatarUrl)
                   : null,
-              child: profile?['avatar_url'] == null
+              child: avatarUrl == null || avatarUrl.isEmpty
                   ? Text(
-                      profile?['username']?[0]?.toUpperCase() ?? '?',
-                      style: const TextStyle(
-                        color: SparrowColors.textPrimary,
+                      initial,
+                      style: TextStyle(
+                        color: context.socialText,
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
@@ -142,20 +171,19 @@ class ChirpCard extends StatelessWidget {
                   : null,
             ),
           ),
-          const SizedBox(width: 12),
-          // Username and location
+          const SizedBox(width: 10),
           Expanded(
             child: GestureDetector(
-              onTap: () {
-                final username = profile?['username'] as String?;
-                if (username != null) context.go('/user/$username');
-              },
+              onTap: () => _openProfile(context, profile),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    profile?['username'] ?? 'Unknown',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    username.isEmpty ? 'Unknown' : username,
+                    style: TextStyle(
+                      color: context.socialText,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
@@ -164,8 +192,10 @@ class ChirpCard extends StatelessWidget {
                   if (location != null && location.isNotEmpty)
                     Text(
                       location,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: SparrowColors.textSecondary,
+                      style: TextStyle(
+                        color: context.socialText,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w400,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -174,79 +204,45 @@ class ChirpCard extends StatelessWidget {
               ),
             ),
           ),
-          // More options
           PopupMenuButton<String>(
+            tooltip: 'More options',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             icon: SvgPicture.asset(
-              'assets/icons/more_vert.svg',
-              width: 24,
-              height: 24,
+              'assets/icons/more_horiz.svg',
+              width: 22,
+              height: 22,
+              colorFilter: ColorFilter.mode(context.socialText, BlendMode.srcIn),
             ),
-            color: SparrowColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-            ),
+            color: context.socialElevatedSurface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             onSelected: (value) async {
               if (value == 'copy_link') {
-                final chirpId = chirp['id'] as String?;
-                if (chirpId != null) {
-                  await Clipboard.setData(
-                    ClipboardData(text: 'sparrow://chirp/$chirpId'),
-                  );
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Link copied to clipboard')),
-                  );
-                }
+                await Clipboard.setData(
+                  ClipboardData(text: 'sparrow://chirp/$_chirpId'),
+                );
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Link copied to clipboard')),
+                );
               } else if (value == 'share') {
-                onShare(chirp['id'] as String);
+                onShare(_chirpId);
               } else if (value == 'not_interested') {
-                onHide(chirp['id'] as String);
-              } else if (value == 'report') {
-                final chirpId = chirp['id'] as String?;
-                if (chirpId != null) context.go('/report/chirp/$chirpId');
+                onHide(_chirpId);
+              } else if (value == 'report' && context.mounted) {
+                context.go('/report/chirp/$_chirpId');
               }
             },
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'copy_link',
-                child: Row(
-                  children: [
-                    SvgPicture.asset('assets/icons/link.svg', width: 18, height: 18),
-                    const SizedBox(width: 12),
-                    const Text('Copy link'),
-                  ],
-                ),
+              _menuItem(context, 'copy_link', Icons.link_outlined, 'Copy link'),
+              _menuItem(context, 'share', Icons.send_outlined, 'Share to…'),
+              _menuItem(
+                context,
+                'not_interested',
+                Icons.visibility_off_outlined,
+                'Not interested',
               ),
-              PopupMenuItem(
-                value: 'share',
-                child: Row(
-                  children: [
-                    SvgPicture.asset('assets/icons/send.svg', width: 18, height: 18),
-                    const SizedBox(width: 12),
-                    const Text('Share'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'not_interested',
-                child: Row(
-                  children: [
-                    const Icon(Icons.visibility_off_outlined, size: 18),
-                    const SizedBox(width: 12),
-                    const Text('Not interested'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'report',
-                child: Row(
-                  children: [
-                    SvgPicture.asset('assets/icons/flag.svg', width: 18, height: 18),
-                    const SizedBox(width: 12),
-                    const Text('Report'),
-                  ],
-                ),
-              ),
+              _menuItem(context, 'report', Icons.flag_outlined, 'Report'),
             ],
           ),
         ],
@@ -254,198 +250,120 @@ class ChirpCard extends StatelessWidget {
     );
   }
 
-  Widget _buildMedia(BuildContext context, List<String> mediaUrls, bool isCarousel) {
-    if (mediaUrls.isEmpty) return const SizedBox.shrink();
-
-    if (isCarousel) {
-      return _buildCarousel(context, mediaUrls);
-    }
-
-    // Single media
-    final mediaUrl = mediaUrls.first;
-    final mediaItem = chirp['media']?.firstWhere(
-      (m) => m['url'] == mediaUrl,
-      orElse: () => <String, dynamic>{},
-    );
-    final isVideo = mediaItem?['type'] == 'video';
-    final altText = mediaItem?['alt_text'] as String?;
-
-    return DoubleTapFlutterBurst(
-      onTap: onTap,
-      onDoubleTap: () {
-        // Instagram parity: double-tap on media flutters the chirp.
-        final fluttered = _getIsLiked();
-        if (!fluttered) onFlutter(chirp['id'] as String, false);
-      },
-      child: Stack(
-        fit: StackFit.passthrough,
+  PopupMenuItem<String> _menuItem(
+    BuildContext context,
+    String value,
+    IconData icon,
+    String label,
+  ) {
+    return PopupMenuItem(
+      value: value,
+      child: Row(
         children: [
-          // Media
-          Semantics(
-            image: true,
-            label: altText?.isNotEmpty == true ? altText : (isVideo ? 'Video' : 'Photo'),
-            child: isVideo
-                ? _VideoPlayerWidget(videoUrl: mediaUrl)
-                : CachedNetworkImage(
-                    imageUrl: mediaUrl,
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: MediaQuery.of(context).size.width,
-              placeholder: (context, url) => Container(
-                color: SparrowColors.surfaceVariant,
-                height: MediaQuery.of(context).size.width,
-                child: Center(
-                  child: CircularProgressIndicator(
-                    color: SparrowColors.primary,
-                    strokeWidth: 2,
-                  ),
-                ),
-              ),
-              errorWidget: (context, url, error) => Container(
-                color: SparrowColors.surfaceVariant,
-                height: MediaQuery.of(context).size.width,
-                child: SvgPicture.asset(
-                  'assets/icons/photo_library.svg',
-                  width: 64,
-                  height: 64,
-                  colorFilter: ColorFilter.mode(SparrowColors.textTertiary, BlendMode.srcIn),
-                ),
-              ),
-            ),
-          ),
-          // Video play indicator
-          if (isVideo)
-            Center(
-              child: Container(
-                width: 60,
-                height: 60,
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  shape: BoxShape.circle,
-                ),
-                child: SvgPicture.asset(
-                  'assets/icons/play.svg',
-                  width: 32,
-                  height: 32,
-                  colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
-                ),
-              ),
-            ),
+          Icon(icon, size: 20, color: context.socialText),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: context.socialText, fontSize: 14)),
         ],
       ),
     );
   }
 
-  Widget _buildCarousel(BuildContext context, List<String> mediaUrls) {
-    return SizedBox(
-      height: MediaQuery.of(context).size.width,
-      child: PageView.builder(
-        itemCount: mediaUrls.length,
-        itemBuilder: (context, index) {
-          final mediaUrl = mediaUrls[index];
-          final mediaItem = chirp['media']?.firstWhere(
-            (m) => m['url'] == mediaUrl,
-            orElse: () => <String, dynamic>{},
-          );
-          final isVideo = mediaItem?['type'] == 'video';
-          final altText = mediaItem?['alt_text'] as String?;
+  Widget _buildMediaContent(BuildContext context, Map<String, dynamic> item) {
+    final mediaUrl = item['url'].toString();
+    final isVideo = item['type'] == 'video';
+    final altText = item['alt_text'] as String?;
 
-          return DoubleTapFlutterBurst(
-            key: ValueKey(mediaUrl),
-            onTap: onTap,
-            onDoubleTap: () {
-              final fluttered = _getIsLiked();
-              if (!fluttered) onFlutter(chirp['id'] as String, false);
-            },
-            child: Semantics(
-              image: true,
-              label: altText?.isNotEmpty == true ? altText : (isVideo ? 'Video' : 'Photo'),
-              child: isVideo
-                  ? _VideoPlayerWidget(videoUrl: mediaUrl)
-                  : CachedNetworkImage(
-                    imageUrl: mediaUrl,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    placeholder: (context, url) => Container(
-                      color: SparrowColors.surfaceVariant,
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          color: SparrowColors.primary,
-                          strokeWidth: 2,
-                        ),
-                      ),
-                    ),
-                    errorWidget: (context, url, error) => Container(
-                      color: SparrowColors.surfaceVariant,
-                      child: SvgPicture.asset(
-                        'assets/icons/photo_library.svg',
-                        width: 64,
-                        height: 64,
-                        colorFilter: ColorFilter.mode(SparrowColors.textTertiary, BlendMode.srcIn),
+    return Semantics(
+      image: true,
+      label: altText?.isNotEmpty == true ? altText : (isVideo ? 'Video' : 'Photo'),
+      child: SizedBox.expand(
+        child: isVideo
+            ? _VideoPlayerWidget(videoUrl: mediaUrl)
+            : SparrowMediaImage(
+                imageUrl: mediaUrl,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                placeholder: (context, url) => Container(
+                  color: context.socialSurface,
+                  child: Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        color: context.socialSecondaryText,
+                        strokeWidth: 1.5,
                       ),
                     ),
                   ),
+                ),
+                errorWidget: (context, url, error) => Container(
+                  color: context.socialSurface,
+                  child: Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      size: 40,
+                      color: context.socialSecondaryText,
+                    ),
+                  ),
+                ),
               ),
-          );
-        },
       ),
     );
   }
 
-  Widget _buildActions(BuildContext context, int fluttersCount, int commentsCount, bool isLiked) {
+  Widget _buildActions(BuildContext context, bool isLiked) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
       child: Row(
         children: [
-          // Flutter
           AnimatedActionButton(
+            semanticLabel: isLiked ? 'Remove flutter' : 'Flutter chirp',
             icon: SvgPicture.asset(
               isLiked ? 'assets/icons/heart_filled.svg' : 'assets/icons/heart.svg',
-              width: 28,
-              height: 28,
+              width: 27,
+              height: 27,
               colorFilter: ColorFilter.mode(
-                isLiked ? SparrowColors.error : SparrowColors.textPrimary,
+                isLiked ? context.socialLike : context.socialText,
                 BlendMode.srcIn,
               ),
             ),
-            onTap: () => onFlutter(chirp['id'] as String, isLiked),
+            onTap: () => onFlutter(_chirpId, isLiked),
           ),
-          const SizedBox(width: 4),
-          // Comment
           IconButton(
+            tooltip: 'Comment on chirp',
             icon: SvgPicture.asset(
-              'assets/icons/comment.svg',
-              width: 28,
-              height: 28,
+              'assets/icons/social_comment.svg',
+              width: 26,
+              height: 26,
+              colorFilter: ColorFilter.mode(context.socialText, BlendMode.srcIn),
             ),
-            onPressed: () => onTap(),
+            onPressed: onTap,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           ),
-          const SizedBox(width: 4),
-          // Share
           IconButton(
+            tooltip: 'Share chirp',
             icon: SvgPicture.asset(
               'assets/icons/send.svg',
-              width: 28,
-              height: 28,
+              width: 25,
+              height: 25,
+              colorFilter: ColorFilter.mode(context.socialText, BlendMode.srcIn),
             ),
-            onPressed: () => onShare(chirp['id'] as String),
+            onPressed: () => onShare(_chirpId),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           ),
           const Spacer(),
-          // Save
           AnimatedActionButton(
+            semanticLabel: isSaved ? 'Remove chirp from saved' : 'Save chirp',
             icon: SvgPicture.asset(
               isSaved ? 'assets/icons/bookmark_filled.svg' : 'assets/icons/bookmark.svg',
-              width: 28,
-              height: 28,
-              colorFilter: isSaved
-                  ? const ColorFilter.mode(Colors.white, BlendMode.srcIn)
-                  : null,
+              width: 26,
+              height: 26,
+              colorFilter: ColorFilter.mode(context.socialText, BlendMode.srcIn),
             ),
-            onTap: () => onSave(chirp['id'] as String),
+            onTap: () => onSave(_chirpId),
           ),
         ],
       ),
@@ -454,19 +372,21 @@ class ChirpCard extends StatelessWidget {
 
   Widget _buildFluttersCount(BuildContext context, int count) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
       child: GestureDetector(
         onTap: () {
           FluttersListSheet.show(
             context,
             table: 'post_likes',
             idColumn: 'post_id',
-            id: chirp['id'] as String,
+            id: _chirpId,
           );
         },
         child: Text(
-          '${_formatCount(count)} flutters',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          '${formatSocialCount(count)} ${count == 1 ? 'flutter' : 'flutters'}',
+          style: TextStyle(
+            color: context.socialText,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -474,39 +394,14 @@ class ChirpCard extends StatelessWidget {
     );
   }
 
-  Widget _buildCaption(BuildContext context, Map<String, dynamic>? profile, String caption) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: RichText(
-        text: TextSpan(
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: SparrowColors.textPrimary,
-            height: 1.4,
-          ),
-          children: [
-            TextSpan(
-              text: '${profile?['username'] ?? 'Unknown'} ',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            TextSpan(text: caption),
-          ],
-        ),
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
-  }
-
   Widget _buildCommentsPreview(BuildContext context, int count) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.fromLTRB(14, 5, 14, 0),
       child: GestureDetector(
-        onTap: () => onTap(),
+        onTap: onTap,
         child: Text(
-          'View all ${_formatCount(count)} comments',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: SparrowColors.textSecondary,
-          ),
+          'View all ${formatSocialCount(count)} comments',
+          style: TextStyle(color: context.socialSecondaryText, fontSize: 14),
         ),
       ),
     );
@@ -514,32 +409,211 @@ class ChirpCard extends StatelessWidget {
 
   Widget _buildTimestamp(BuildContext context, String createdAt) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
       child: Text(
-        _formatTimestamp(createdAt),
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: SparrowColors.textTertiary,
+        _formatTimestamp(createdAt).toUpperCase(),
+        style: TextStyle(
+          color: context.socialSecondaryText,
+          fontSize: 10,
+          letterSpacing: 0.2,
         ),
       ),
     );
   }
 
-  String _formatCount(int count) {
-    if (count >= 1000000) {
-      return '${(count / 1000000).toStringAsFixed(1)}M';
-    } else if (count >= 1000) {
-      return '${(count / 1000).toStringAsFixed(1)}K';
-    }
-    return count.toString();
-  }
-
   String _formatTimestamp(String timestamp) {
     try {
-      final dateTime = DateTime.parse(timestamp);
-      return timeago.format(dateTime, locale: 'en_short');
-    } catch (e) {
+      return timeago.format(DateTime.parse(timestamp), locale: 'en_short');
+    } catch (_) {
       return '';
     }
+  }
+}
+
+class _CarouselMedia extends StatefulWidget {
+  final List<Map<String, dynamic>> items;
+  final double aspectRatio;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final Widget Function(Map<String, dynamic> item) mediaBuilder;
+
+  const _CarouselMedia({
+    required this.items,
+    required this.aspectRatio,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.mediaBuilder,
+  });
+
+  @override
+  State<_CarouselMedia> createState() => _CarouselMediaState();
+}
+
+class _CarouselMediaState extends State<_CarouselMedia> {
+  final PageController _pageController = PageController();
+  int _currentPage = 0;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AspectRatio(
+      aspectRatio: widget.aspectRatio,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: widget.items.length,
+            onPageChanged: (page) => setState(() => _currentPage = page),
+            itemBuilder: (context, index) {
+              final item = widget.items[index];
+              return DoubleTapFlutterBurst(
+                key: ValueKey(item['url']),
+                onTap: widget.onTap,
+                onDoubleTap: widget.onDoubleTap,
+                child: widget.mediaBuilder(item),
+              );
+            },
+          ),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: Semantics(
+              label: 'Media ${_currentPage + 1} of ${widget.items.length}',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '${_currentPage + 1}/${widget.items.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: IgnorePointer(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(widget.items.length, (index) {
+                  final isCurrent = index == _currentPage;
+                  return AnimatedContainer(
+                    duration: SparrowConstants.animationFast,
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                    decoration: BoxDecoration(
+                      color: isCurrent
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.4),
+                      shape: BoxShape.circle,
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black26, blurRadius: 2),
+                      ],
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpandableCaption extends StatefulWidget {
+  final String username;
+  final String caption;
+  final VoidCallback onUsernameTap;
+
+  const _ExpandableCaption({
+    required this.username,
+    required this.caption,
+    required this.onUsernameTap,
+  });
+
+  @override
+  State<_ExpandableCaption> createState() => _ExpandableCaptionState();
+}
+
+class _ExpandableCaptionState extends State<_ExpandableCaption> {
+  bool _expanded = false;
+  late final TapGestureRecognizer _usernameRecognizer;
+  late final TapGestureRecognizer _toggleRecognizer;
+
+  @override
+  void initState() {
+    super.initState();
+    _usernameRecognizer = TapGestureRecognizer()..onTap = widget.onUsernameTap;
+    _toggleRecognizer = TapGestureRecognizer()
+      ..onTap = () => setState(() => _expanded = !_expanded);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ExpandableCaption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.caption != widget.caption || oldWidget.username != widget.username) {
+      _expanded = false;
+      _usernameRecognizer.onTap = widget.onUsernameTap;
+    }
+  }
+
+  @override
+  void dispose() {
+    _usernameRecognizer.dispose();
+    _toggleRecognizer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final needsExpansion = captionExceedsFeedPreview(widget.caption);
+    final visibleCaption = needsExpansion && !_expanded
+        ? captionPreviewForFeed(widget.caption)
+        : widget.caption.trimRight();
+    final baseStyle = TextStyle(
+      color: context.socialText,
+      fontSize: 14,
+      height: 1.35,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 5, 14, 0),
+      child: RichText(
+        text: TextSpan(
+          style: baseStyle,
+          children: [
+            TextSpan(
+              text: widget.username,
+              recognizer: _usernameRecognizer,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            TextSpan(text: ' $visibleCaption'),
+            if (needsExpansion)
+              TextSpan(
+                text: _expanded ? ' less' : '… more',
+                recognizer: _toggleRecognizer,
+                style: TextStyle(color: context.socialSecondaryText),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -553,51 +627,170 @@ class _VideoPlayerWidget extends StatefulWidget {
 }
 
 class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
-  late final VideoPlayerController _controller;
+  late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
+  bool _hasError = false;
+  bool _isMuted = true;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() => _isInitialized = true);
-          _controller.setLooping(true);
-          _controller.play();
-        }
-      })
-      ..addListener(() {
-        if (_controller.value.hasError) {
-          // Handle error silently
-        }
-      });
+    _initialize();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoUrl != widget.videoUrl) _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final generation = ++_initializationGeneration;
+    _isInitialized = false;
+    _hasError = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      previous.removeListener(_onVideoChanged);
+      await MediaVideoService.disposeController(previous);
+    }
+    if (!mounted || generation != _initializationGeneration) return;
+    try {
+      final controller = await MediaVideoService.createController(widget.videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await MediaVideoService.disposeController(controller);
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      controller.addListener(_onVideoChanged);
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration) return;
+      await controller.setVolume(0);
+      if (!mounted || generation != _initializationGeneration) return;
+      await controller.play();
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _isInitialized = true);
+      }
+    } catch (_) {
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        controller.removeListener(_onVideoChanged);
+        await MediaVideoService.disposeController(controller);
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _hasError = true);
+      }
+    }
+  }
+
+  void _onVideoChanged() {
+    if (mounted && _controllerCreated && _controller.value.hasError && !_hasError) {
+      setState(() => _hasError = true);
+    }
+  }
+
+  Future<void> _toggleSound() async {
+    if (!_controllerCreated || !_isInitialized) return;
+    final generation = _initializationGeneration;
+    final controller = _controller;
+    final nextMuted = !_isMuted;
+    setState(() => _isMuted = nextMuted);
+    try {
+      await controller.setVolume(nextMuted ? 0 : 1);
+    } catch (_) {
+      if (mounted &&
+          generation == _initializationGeneration &&
+          _controllerCreated &&
+          identical(_controller, controller)) {
+        setState(() => _isMuted = !nextMuted);
+      }
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      controller.removeListener(_onVideoChanged);
+      MediaVideoService.disposeController(controller);
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_isInitialized) {
+    if (_hasError) {
       return Container(
-        color: SparrowColors.surfaceVariant,
-        height: MediaQuery.of(context).size.width,
-        child: Center(
-          child: CircularProgressIndicator(
-            color: SparrowColors.primary,
-            strokeWidth: 2,
+        color: Colors.black,
+        child: const Center(
+          child: Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 38),
+        ),
+      );
+    }
+    if (!_controllerCreated || !_isInitialized) {
+      return Container(
+        color: Colors.black,
+        child: const Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 1.5),
           ),
         ),
       );
     }
 
-    return AspectRatio(
-      aspectRatio: _controller.value.aspectRatio,
-      child: VideoPlayer(_controller),
+    final size = _controller.value.size;
+    if (size.isEmpty) {
+      return Container(
+        color: Colors.black,
+        child: const Center(
+          child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 40),
+        ),
+      );
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: size.width,
+              height: size.height,
+              child: VideoPlayer(_controller),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 10,
+          bottom: 10,
+          child: IconButton(
+            tooltip: _isMuted ? 'Unmute video' : 'Mute video',
+            onPressed: _toggleSound,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            style: IconButton.styleFrom(
+              backgroundColor: Colors.black.withValues(alpha: 0.55),
+            ),
+            icon: Icon(
+              _isMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+              color: Colors.white,
+              size: 18,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

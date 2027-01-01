@@ -64,6 +64,34 @@ class SparrowColors {
   static const Color onlineGreen = Color(0xFF22C55E);
 }
 
+/// Brightness-aware access to Sparrow's customized color scheme.
+///
+/// Core social layout uses these getters so light and dark surfaces remain
+/// usable without replacing the product's established brand colors.
+extension SparrowSocialColors on BuildContext {
+  bool get isDarkSocialTheme => Theme.of(this).brightness == Brightness.dark;
+  Color get socialBackground => isDarkSocialTheme
+      ? SparrowColors.background
+      : const Color(0xFFFAFAFA);
+  Color get socialSurface => isDarkSocialTheme
+      ? SparrowColors.surfaceVariant
+      : const Color(0xFFEFEFEF);
+  Color get socialElevatedSurface => isDarkSocialTheme
+      ? SparrowColors.surfaceElevated
+      : Colors.white;
+  Color get socialText => isDarkSocialTheme
+      ? SparrowColors.textPrimary
+      : const Color(0xFF1A1A1A);
+  Color get socialSecondaryText => isDarkSocialTheme
+      ? SparrowColors.textSecondary
+      : const Color(0xFF737373);
+  Color get socialBorder => isDarkSocialTheme
+      ? SparrowColors.border
+      : const Color(0xFFDBDBDB);
+  Color get socialAction => SparrowColors.primary;
+  Color get socialLike => SparrowColors.error;
+}
+
 class SparrowTheme {
   static ThemeData get lightTheme {
     const ColorScheme colorScheme = ColorScheme.light(

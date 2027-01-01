@@ -6,6 +6,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
@@ -566,7 +567,7 @@ class _SearchScreenState extends State<SearchScreen> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           GestureDetector(
-            onTap: () => context.go('/user/$username'),
+            onTap: () => context.push('/user/$username'),
             child: Column(
               children: [
                 CircleAvatar(
@@ -649,7 +650,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
     return GestureDetector(
       onTap: chirpId != null
-          ? () => context.go('${SparrowConstants.routeFeed}/chirp/$chirpId')
+          ? () => context.push('${SparrowConstants.routeFeed}/chirp/$chirpId')
           : null,
       child: Container(
         width: 150,
@@ -664,7 +665,7 @@ class _SearchScreenState extends State<SearchScreen> {
             if (mediaUrl != null)
               ClipRRect(
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                child: CachedNetworkImage(
+                child: SparrowMediaImage(
                   imageUrl: mediaUrl,
                   height: 140,
                   width: 150,
@@ -1013,7 +1014,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
       ),
-      onTap: () => context.go('/user/${user['username']}'),
+      onTap: () => context.push('/user/${user['username']}'),
     );
   }
 
@@ -1027,9 +1028,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final chirpId = chirp['id'] as String?;
     return GestureDetector(
       onTap: chirpId != null
-          ? () => context.go('${SparrowConstants.routeFeed}/chirp/$chirpId')
+          ? () => context.push('${SparrowConstants.routeFeed}/chirp/$chirpId')
           : null,
-      child: CachedNetworkImage(
+      child: SparrowMediaImage(
         imageUrl: mediaUrl,
         fit: BoxFit.cover,
         placeholder: (context, url) => Container(color: SparrowColors.surfaceVariant),
@@ -1054,13 +1055,13 @@ class _SearchScreenState extends State<SearchScreen> {
 
     return GestureDetector(
       onTap: reelId != null
-          ? () => context.go('${SparrowConstants.routeReels}/reel/$reelId')
+          ? () => context.push('${SparrowConstants.routeReels}/reel/$reelId')
           : null,
       child: Stack(
         fit: StackFit.expand,
         children: [
           if (thumbnailUrl != null)
-            CachedNetworkImage(
+            SparrowMediaImage(
               imageUrl: thumbnailUrl,
               fit: BoxFit.cover,
               placeholder: (context, url) => Container(color: SparrowColors.surfaceVariant),

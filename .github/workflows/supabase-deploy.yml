@@ -1,55 +1,534 @@
-name: Supabase Edge Deploy
-
-# Deploys the booknest edge function straight from CI so the server never
-# lags the app. One-time setup by the owner (dashboard only, no terminal):
-#   1. Supabase dashboard → Account → Access Tokens → Generate token
-#   2. GitHub repo → Settings → Secrets and variables → Actions →
-#      "New repository secret", twice:
-#        SUPABASE_ACCESS_TOKEN  = the token from step 1
-#        SUPABASE_PROJECT_REF   = Supabase dashboard → Project Settings →
-#                                 General → Reference ID
-#   3. GitHub → Actions tab → "Supabase Edge Deploy" → Run workflow.
-# After that, deploying the server is ONE click — no more manual pasting.
+name: Supabase Migrations
 
 on:
   workflow_dispatch:
+    inputs:
+      apply_migrations:
+        description: 'Apply pending migrations after the dry run (changes the configured project)'
+        required: true
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      apply_migrations:
+        description: 'Apply pending migrations after the dry run (changes the configured project)'
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      mode:
+        description: Whether this run only reviewed migrations or applied them
+        value: ${{ jobs.migrate.outputs.mode }}
+    secrets:
+      SUPABASE_ACCESS_TOKEN:
+        required: true
+      SUPABASE_ID:
+        required: true
+      SUPABASE_URL:
+        required: true
+      SUPABASE_ANON_KEY:
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  deploy-edge:
+  migrate:
+    name: Review or apply Sparrow migrations
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: sparrow-supabase-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Guard — secrets present?
-        env:
-          HAS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
-          HAS_REF: ${{ secrets.SUPABASE_PROJECT_REF != '' }}
-        run: |
-          if [ "$HAS_TOKEN" != "true" ] || [ "$HAS_REF" != "true" ]; then
-            {
-              echo "## Missing secrets"
-              echo ""
-              echo "Add **SUPABASE_ACCESS_TOKEN** and **SUPABASE_PROJECT_REF**"
-              echo "under Settings → Secrets and variables → Actions"
-              echo "(see ops/SUPABASE_AUTO_DEPLOY.md), then re-run."
-            } >> $GITHUB_STEP_SUMMARY
-            exit 1
-          fi
-
-      - name: Supabase CLI
-        uses: supabase/setup-cli@v1
+      - name: Checkout migrations
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: latest
+          persist-credentials: false
 
-      - name: Deploy booknest-api
+      - name: Install Node for the pinned CLI statement splitter
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install pinned Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.7.0
+
+      - name: Record migration mode
+        id: mode
+        env:
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
+        run: |
+          set -euo pipefail
+          mode=dry-run
+          if [ "$APPLY_MIGRATIONS" = "true" ]; then mode=apply; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Migration mode: $mode (the configured project value is hidden)."
+
+      - name: Validate Actions configuration without printing values
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          supabase functions deploy booknest-api \
-            --project-ref "$SUPABASE_PROJECT_REF" \
-            --use-api
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import time
+          from urllib.parse import urlsplit
+
+          def fail(message):
+              print(f'::error::{message}')
+              raise SystemExit(1)
+
+          required = (
+              'SUPABASE_ACCESS_TOKEN',
+              'SUPABASE_ID',
+              'SUPABASE_URL',
+              'SUPABASE_ANON_KEY',
+          )
+          missing = [name for name in required if not os.environ.get(name, '').strip()]
+          if missing:
+              fail('Missing GitHub Actions secrets: ' + ', '.join(missing))
+
+          ref = os.environ['SUPABASE_ID'].strip()
+          if not re.fullmatch(r'[a-z]{20}', ref):
+              fail('SUPABASE_ID must be the 20-lowercase-letter Supabase project reference.')
+
+          url = os.environ['SUPABASE_URL'].strip()
+          parsed = urlsplit(url)
+          if (
+              parsed.scheme != 'https'
+              or parsed.hostname != f'{ref}.supabase.co'
+              or parsed.path not in ('', '/')
+              or parsed.query
+              or parsed.fragment
+              or parsed.username
+              or parsed.password
+              or parsed.port is not None
+          ):
+              fail('SUPABASE_URL must be https://<SUPABASE_ID>.supabase.co and match SUPABASE_ID.')
+
+          key = os.environ['SUPABASE_ANON_KEY'].strip()
+          if key in ('your-anon-key-here', 'your-publishable-key-here') or len(key) < 20:
+              fail('SUPABASE_ANON_KEY is empty or a placeholder.')
+
+          # Legacy anon JWTs carry role/ref claims. New publishable keys do not,
+          # so their project match is verified by the authenticated CLI/REST checks.
+          parts = key.split('.')
+          if len(parts) == 3:
+              try:
+                  payload = parts[1] + '=' * (-len(parts[1]) % 4)
+                  claims = json.loads(base64.urlsafe_b64decode(payload))
+              except Exception:
+                  fail('SUPABASE_ANON_KEY is not a valid anon JWT or publishable key.')
+              if not isinstance(claims, dict) or claims.get('role') != 'anon':
+                  fail('SUPABASE_ANON_KEY must be a public anon key, never a privileged key.')
+              expiry = claims.get('exp')
+              if expiry is not None:
+                  try:
+                      expired = float(expiry) <= time.time()
+                  except (TypeError, ValueError):
+                      fail('SUPABASE_ANON_KEY has an invalid JWT expiry claim.')
+                  if expired:
+                      fail('SUPABASE_ANON_KEY is expired; replace it with the current public anon/publishable key.')
+              if claims.get('ref') not in (None, ref):
+                  fail('SUPABASE_ANON_KEY and SUPABASE_ID belong to different projects.')
+          elif not key.startswith('sb_publishable_'):
+              fail('Use a legacy anon JWT or an sb_publishable_ key; privileged key formats are forbidden.')
+
+          print('Required Actions secrets are present; public URL/key checks passed. Values are hidden.')
+          PY
+
+      - name: Show CLI version
+        run: supabase --version
+
+      - name: Read migration history
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          status=0
+          supabase migration list --remote="$SUPABASE_ID" --agent=no > migration-before.log 2>&1 || status=$?
+          level=notice
+          if [ "$status" -ne 0 ]; then level=error; fi
+          python3 ops/ci/supabase-cli-report.py migration-before.log "$level" 80
+          exit "$status"
+      - name: Inventory remote Data API privileges (read-only)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+        run: |
+          set -euo pipefail
+          # Metadata only: never select application rows or credential values.
+          supabase db query \
+            "SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY c.relname" \
+            --read-only --remote="$SUPABASE_ID" --agent=no --output csv \
+            > remote-tables.csv 2> remote-tables-error.log
+          supabase db query \
+            "SELECT c.relname AS table_name, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS grantee, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS a WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY c.relname, grantee, a.privilege_type" \
+            --read-only --remote="$SUPABASE_ID" --agent=no --output csv \
+            > remote-grants.csv 2> remote-grants-error.log
+          python3 - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+
+          def rows(path):
+              with open(path, newline='') as handle:
+                  return list(csv.DictReader(handle))
+
+          tables = rows('remote-tables.csv')
+          grants = rows('remote-grants.csv')
+          names = sorted(row['table_name'] for row in tables)
+          rls_enabled = sum(row['rls_enabled'].strip().lower() == 'true' for row in tables)
+          lines = [
+              f'Hosted public tables: {len(names)}; RLS enabled: {rls_enabled}/{len(names)}.',
+              'Tables: ' + (', '.join(names) if names else 'none'),
+          ]
+          for role in ('anon', 'authenticated', 'service_role'):
+              granted = {
+                  row['table_name'] for row in grants
+                  if row['grantee'] == role and row['privilege_type'] == 'SELECT'
+              }
+              missing = sorted(set(names) - granted)
+              lines.append(f'{role} SELECT missing ({len(missing)}): ' + (', '.join(missing) if missing else 'none'))
+          disabled = sorted(row['table_name'] for row in tables if row['rls_enabled'].strip().lower() != 'true')
+          lines.append('Tables without RLS: ' + (', '.join(disabled) if disabled else 'none'))
+          report = '\n'.join(lines) + '\n'
+          Path('remote-access-summary.txt').write_text(report)
+          for line in lines:
+              print('::notice::' + line)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n### Read-only hosted Data API inventory\n\n```text\n' + report + '```\n')
+          PY
+
+      - name: Audit hosted history and exact data counts (read-only)
+        id: hosted-audit
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+        run: |
+          set -euo pipefail
+          python3 ops/ci/supabase-hosted-audit.py --prefix remote
+          node --no-warnings --experimental-transform-types \
+            ops/ci/supabase-history-hashes.mjs \
+            remote-history.csv supabase/migrations remote-history-hash-report.json
+
+      - name: Dry-run pending migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          # Normal db push only: no reset, --include-all, history repair, seeds,
+          # custom roles, vault changes, or raw SQL application.
+          status=0
+          supabase db push \
+            --dry-run \
+            --yes \
+            --skip-vault \
+            --remote="$SUPABASE_ID" \
+            --agent=no \
+            --output-format json \
+            > supabase-dry-run.json 2> supabase-dry-run.log || status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 ops/ci/supabase-cli-report.py supabase-dry-run.log error 30
+            python3 ops/ci/supabase-cli-report.py supabase-dry-run.json error 10
+            exit "$status"
+          fi
+          python3 ops/ci/supabase-cli-report.py supabase-dry-run.log notice 30
+          python3 ops/ci/supabase-plan-gate.py \
+            --plan supabase-dry-run.json \
+            --history remote-history.csv \
+            --counts remote-counts.csv \
+            --storage-counts remote-storage-counts.csv \
+            --baseline ops/ci/reviewed-remote-baseline.txt \
+            --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
+            --mode review
+      - name: Gate and back up the reviewed pending migrations
+        if: ${{ inputs.apply_migrations == true }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          # Any application/Auth/Storage data (except the exact fixed catalog)
+          # stops this data-moving plan for explicit review. The project is
+          # retained; Auth and Storage are not reset or truncated.
+          python3 ops/ci/supabase-hosted-audit.py --prefix preapply
+          node --no-warnings --experimental-transform-types \
+            ops/ci/supabase-history-hashes.mjs \
+            preapply-history.csv supabase/migrations preapply-history-hash-report.json
+          status=0
+          supabase db push \
+            --dry-run --yes --skip-vault \
+            --remote="$SUPABASE_ID" --agent=no --output-format json \
+            > preapply-plan.json 2> preapply-plan.log || status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 ops/ci/supabase-cli-report.py preapply-plan.log error 30
+            python3 ops/ci/supabase-cli-report.py preapply-plan.json error 10
+            exit "$status"
+          fi
+          python3 ops/ci/supabase-plan-gate.py \
+            --plan preapply-plan.json \
+            --history preapply-history.csv \
+            --counts preapply-counts.csv \
+            --storage-counts preapply-storage-counts.csv \
+            --baseline ops/ci/reviewed-remote-baseline.txt \
+            --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
+            --previous-plan supabase-dry-run.json \
+            --previous-history remote-history.csv \
+            --mode apply
+          python3 ops/ci/supabase-storage-report.py --allow-empty
+
+          # These public/data and Storage configuration backups run only after
+          # the empty-data gate. Do not print or embed them in the app. The dump
+          # operation itself does not mutate Auth, public data, or Storage.
+          supabase db dump \
+            --remote="$SUPABASE_ID" --schema public --yes --agent=no \
+            --file supabase-public-before.sql \
+            > supabase-backup.log 2>&1
+          test -s supabase-public-before.sql
+          chmod 600 supabase-public-before.sql
+          supabase db dump \
+            --remote="$SUPABASE_ID" --schema storage --yes --agent=no \
+            --file supabase-storage-before.sql \
+            > supabase-storage-backup.log 2>&1
+          test -s supabase-storage-before.sql
+          chmod 600 supabase-storage-before.sql
+          python3 ops/ci/supabase-cli-report.py supabase-backup.log notice 20
+          python3 ops/ci/supabase-cli-report.py supabase-storage-backup.log notice 20
+
+      - name: Upload the recovery backup before migration apply
+        if: ${{ inputs.apply_migrations == true }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supabase-public-backup-${{ github.run_id }}
+          path: |
+            supabase-public-before.sql
+            supabase-storage-before.sql
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Apply the reviewed pending migrations after backup verification
+        if: ${{ inputs.apply_migrations == true }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          # The artifact upload above must have succeeded before this step starts.
+          # Re-read history, exact counts, and the plan after that upload; any
+          # drift stops mutation. Only the reviewed db push plan is applied.
+          touch supabase-backup-upload-verified
+          python3 ops/ci/supabase-hosted-audit.py --prefix finalapply
+          node --no-warnings --experimental-transform-types \
+            ops/ci/supabase-history-hashes.mjs \
+            finalapply-history.csv supabase/migrations finalapply-history-hash-report.json
+          status=0
+          supabase db push \
+            --dry-run --yes --skip-vault \
+            --remote="$SUPABASE_ID" --agent=no --output-format json \
+            > finalapply-plan.json 2> finalapply-plan.log || status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 ops/ci/supabase-cli-report.py finalapply-plan.log error 30
+            python3 ops/ci/supabase-cli-report.py finalapply-plan.json error 10
+            exit "$status"
+          fi
+          python3 ops/ci/supabase-plan-gate.py \
+            --plan finalapply-plan.json \
+            --history finalapply-history.csv \
+            --counts finalapply-counts.csv \
+            --storage-counts finalapply-storage-counts.csv \
+            --baseline ops/ci/reviewed-remote-baseline.txt \
+            --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
+            --previous-plan supabase-dry-run.json \
+            --previous-history remote-history.csv \
+            --mode apply
+          python3 ops/ci/supabase-storage-report.py --allow-empty
+
+          status=0
+          supabase db push \
+            --skip-vault --remote="$SUPABASE_ID" --yes --agent=no \
+            --output-format json \
+            > supabase-apply.json 2> supabase-apply.log || status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 ops/ci/supabase-cli-report.py supabase-apply.log error 30
+            python3 ops/ci/supabase-cli-report.py supabase-apply.json error 10
+            exit "$status"
+          fi
+          python3 ops/ci/supabase-cli-report.py supabase-apply.log notice 30
+          python3 ops/ci/supabase-plan-gate.py \
+            --plan supabase-apply.json \
+            --history finalapply-history.csv \
+            --counts finalapply-counts.csv \
+            --storage-counts finalapply-storage-counts.csv \
+            --baseline ops/ci/reviewed-remote-baseline.txt \
+            --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
+            --mode apply-result
+      - name: Verify migration history after the run
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          status=0
+          supabase migration list --remote="$SUPABASE_ID" --agent=no > migration-after.log 2>&1 || status=$?
+          level=notice
+          if [ "$status" -ne 0 ]; then level=error; fi
+          python3 ops/ci/supabase-cli-report.py migration-after.log "$level" 80
+          exit "$status"
+      - name: Re-audit hosted state and verify no unreviewed pending plan
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 ops/ci/supabase-hosted-audit.py --prefix after \
+            --production-grants ops/ci/reviewed-production-select-grants.json
+          node --no-warnings --experimental-transform-types \
+            ops/ci/supabase-history-hashes.mjs \
+            after-history.csv supabase/migrations after-history-hash-report.json
+          supabase db push \
+            --dry-run --yes --skip-vault \
+            --remote="$SUPABASE_ID" --agent=no --output-format json \
+            > after-plan.json 2> after-plan.log
+          python3 ops/ci/supabase-plan-gate.py \
+            --plan after-plan.json \
+            --history after-history.csv \
+            --counts after-counts.csv \
+            --storage-counts after-storage-counts.csv \
+            --baseline ops/ci/reviewed-remote-baseline.txt \
+            --reviewed-pending ops/ci/reviewed-pending-migrations.txt \
+            --mode review
+
+      - name: Report and gate Storage configuration
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$APPLY_MIGRATIONS" = "true" ]; then
+            args+=(--require-configured)
+          fi
+          python3 ops/ci/supabase-storage-report.py "${args[@]}"
+
+      - name: Verify hosted media authorization and cleanup
+        if: ${{ inputs.apply_migrations == true }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 ops/ci/supabase-hosted-media-test.py
+
+      - name: Verify Auth and Data API with the public key
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -o pipefail
+          bash ops/ci/supabase-public-smoke.sh 2>&1 | tee supabase-smoke.log
+
+      - name: Summarize migration result
+        if: ${{ always() }}
+        env:
+          APPLY_MIGRATIONS: ${{ inputs.apply_migrations }}
+          JOB_STATUS: ${{ job.status }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          summary_path = Path(os.environ['GITHUB_STEP_SUMMARY'])
+          with summary_path.open('a') as summary:
+              summary.write(
+                  '\n## Supabase migration result\n'
+                  f'- Job status: **{os.environ["JOB_STATUS"]}**.\n'
+                  f'- Requested mode: **{os.environ["APPLY_MIGRATIONS"]}** '
+                  '(`true` means apply; `false` means dry-run only).\n'
+                  '- Target project and all credential values are intentionally hidden.\n'
+                  '- The inventory queried schema/privilege metadata and exact COUNT(*) values only, never application row contents.\n'
+                  '- Migration apply used no seeds, custom roles, vault changes, Edge Functions, or raw SQL migration execution.\n'
+              )
+              if os.environ['APPLY_MIGRATIONS'] == 'true' and os.environ['JOB_STATUS'] == 'success':
+                  summary.write(
+                      '- Hosted media acceptance used random temporary Auth/Data/Storage fixtures and real HTTP APIs. Exact-object API deletion, absent listings/metadata, and denial of each pre-delete signed URL were checked before the original empty inventory was restored; this is not direct physical-disk inspection.\n'
+                  )
+              if Path('supabase-backup-upload-verified').exists():
+                  summary.write(
+                      '- The non-empty pre-apply public/data and Storage configuration backup files uploaded successfully before the final recheck and mutation.\n'
+                      f'- Backup artifact: `supabase-public-backup-{os.environ["GITHUB_RUN_ID"]}` (seven-day retention).\n'
+                  )
+              for filename in (
+                  'migration-before.log',
+                  'remote-tables-error.log',
+                  'remote-grants-error.log',
+                  'remote-access-summary.txt',
+                  'preapply-access-summary.txt',
+                  'finalapply-access-summary.txt',
+                  'after-access-summary.txt',
+                  'supabase-dry-run.log',
+                  'preapply-plan.log',
+                  'finalapply-plan.log',
+                  'supabase-backup.log',
+                  'supabase-storage-backup.log',
+                  'supabase-apply.log',
+                  'after-plan.log',
+                  'migration-after.log',
+                  'storage-status.csv',
+                  'storage-policies.csv',
+                  'storage-rls.csv',
+                  'storage-objects.csv',
+                  'storage-status-error.log',
+                  'storage-policies-error.log',
+                  'storage-rls-error.log',
+                  'storage-objects-error.log',
+                  'supabase-smoke.log',
+              ):
+                  path = Path(filename)
+                  if not path.exists() or path.stat().st_size == 0:
+                      continue
+                  text = path.read_text(errors='replace')
+                  for variable in (
+                      'SUPABASE_ACCESS_TOKEN',
+                      'SUPABASE_ID',
+                      'SUPABASE_URL',
+                      'SUPABASE_ANON_KEY',
+                  ):
+                      value = os.environ.get(variable, '')
+                      if value:
+                          text = text.replace(value, '<redacted>')
+                  excerpt = text[-12000:]
+                  summary.write(f'\n### `{filename}` (sanitized excerpt)\n\n```text\n{excerpt}\n```\n')
+          PY

@@ -12,12 +12,11 @@ class GuestMode {
     return session.user.isAnonymous;
   }
 
-  /// Create a temporary guest session for demo purposes
+  /// Create a persistent, anonymous Supabase Auth session for guest browsing.
   static Future<void> enterGuestMode(BuildContext context) async {
     try {
-      // Sign in anonymously or create a guest session
-      // For demo purposes, we'll use Supabase anonymous auth to create a real session
-      // that persists and works with the router redirect logic
+      // Anonymous Auth is a real Supabase session. Router and RLS checks use
+      // User.isAnonymous to keep creation and other member actions restricted.
       await Supabase.instance.client.auth.signInAnonymously();
       
       // Navigate to feed directly
@@ -48,6 +47,7 @@ class GuestMode {
       'save',
       'follow',
       'message',
+      'react',
       'edit_profile',
       'delete',
     ];
@@ -74,9 +74,27 @@ class GuestMode {
             child: const Text('Continue as Guest'),
           ),
           ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              context.go(SparrowConstants.routeLogin);
+            onPressed: () async {
+              final navigator = Navigator.of(context);
+              final router = GoRouter.of(context);
+              try {
+                // An anonymous session otherwise redirects /register back to
+                // the feed before the person can create a full account.
+                await Supabase.instance.client.auth.signOut();
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Could not open sign up. Please try again.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+                return;
+              }
+              if (!context.mounted) return;
+              navigator.pop();
+              router.go(SparrowConstants.routeRegister);
             },
             style: ElevatedButton.styleFrom(backgroundColor: SparrowColors.primary),
             child: const Text('Sign Up'),

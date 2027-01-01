@@ -12,6 +12,10 @@
 - `docs/LAUNCH_AUDIT.md` describes legacy BookNest release work; do not assume every statement applies to the current Sparrow product without checking the code.
 - The old README and this handover previously described an earlier Ripple implementation and were misleading. Keep project documentation anchored to the actual current code and call out source-only versus verified functionality.
 
+## Product parity guardrails
+
+Instagram is the default design and behavior reference **except** for (1) limited Sparrow-specific terminology, (2) a deliberately different recommendation system, (3) Sparrow's customized colors and gradients, and (4) owner-requested custom features. Preserve those exceptions. The existing recommender is not YouTube's algorithm; do not claim otherwise. Audit any large rewrite for accidental terminology, palette, feature, or recommendation regressions before calling parity work complete.
+
 ## Current work in progress
 
 Notification preferences now persist locally using the existing Hive-backed `AppPreferencesService`. The screen loads stored values, saves category settings including the master push toggle, and clarifies that device permission and server-side push delivery are separate. `NotificationPreferences.isEnabled` now treats mentions independently from tags. Unit coverage includes a Hive close/reopen round-trip test, though it could not be executed without Flutter.

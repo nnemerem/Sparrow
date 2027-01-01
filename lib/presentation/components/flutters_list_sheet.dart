@@ -1,11 +1,13 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
-import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 
-/// Bottom sheet listing the users who fluttered a chirp or reel.
+/// Bottom sheet listing the accounts that fluttered a Chirp or Reel.
+///
+/// The historical class name is retained so existing callers do not need a
+/// breaking rename; user-visible copy retains Sparrow’s flutter terminology.
 class FluttersListSheet extends StatefulWidget {
   final String table;
   final String idColumn;
@@ -62,7 +64,7 @@ class _FluttersListSheetState extends State<FluttersListSheet> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -74,99 +76,113 @@ class _FluttersListSheetState extends State<FluttersListSheet> {
         maxHeight: MediaQuery.of(context).size.height * 0.7,
       ),
       decoration: BoxDecoration(
-        color: SparrowColors.surface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(SparrowConstants.borderRadiusXLarge),
-        ),
+        color: context.socialBackground,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              color: SparrowColors.divider,
-              borderRadius: BorderRadius.circular(2),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: context.socialBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: Text(
                 'Fluttered by',
                 style: TextStyle(
-                  color: SparrowColors.textPrimary,
+                  color: context.socialText,
                   fontWeight: FontWeight.w700,
                   fontSize: 16,
                 ),
               ),
             ),
-          ),
-          const Divider(color: SparrowColors.divider, height: 1),
-          Flexible(
-            child: _isLoading
-                ? const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(
-                      child: CircularProgressIndicator(color: SparrowColors.primary),
-                    ),
-                  )
-                : _likes.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(32),
-                        child: Center(
-                          child: Text(
-                            'No flutters yet',
-                            style: TextStyle(color: SparrowColors.textSecondary),
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shrinkWrap: true,
-                        itemCount: _likes.length,
-                        itemBuilder: (context, index) {
-                          final flutter = _likes[index];
-                          final profile = flutter['profiles'] as Map<String, dynamic>?;
-                          final username = profile?['username'] as String? ?? 'unknown';
-                          final avatarUrl = profile?['avatar_url'] as String?;
-                          return ListTile(
-                            leading: CircleAvatar(
-                              radius: 22,
-                              backgroundColor: SparrowColors.surfaceVariant,
-                              backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
-                                  ? CachedNetworkImageProvider(avatarUrl)
-                                  : null,
-                              child: avatarUrl == null || avatarUrl.isEmpty
-                                  ? Text(
-                                      username[0].toUpperCase(),
-                                      style: const TextStyle(
-                                        color: SparrowColors.textPrimary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    )
-                                  : null,
-                            ),
-                            title: Text(
-                              profile?['display_name'] ?? username,
-                              style: const TextStyle(color: SparrowColors.textPrimary),
-                            ),
-                            subtitle: Text(
-                              '@$username',
-                              style: const TextStyle(color: SparrowColors.textSecondary),
-                            ),
-                            onTap: () {
-                              Navigator.of(context).pop();
-                              context.go('/user/$username');
-                            },
-                          );
-                        },
+            Divider(color: context.socialBorder, height: 1),
+            Flexible(
+              child: _isLoading
+                  ? Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Center(
+                        child: CircularProgressIndicator(color: context.socialAction),
                       ),
-          ),
-        ],
+                    )
+                  : _likes.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Center(
+                            child: Text(
+                              'No flutters yet',
+                              style: TextStyle(color: context.socialSecondaryText),
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shrinkWrap: true,
+                          itemCount: _likes.length,
+                          itemBuilder: (context, index) {
+                            final like = _likes[index];
+                            final profile = like['profiles'] is Map
+                                ? Map<String, dynamic>.from(like['profiles'] as Map)
+                                : null;
+                            final username =
+                                profile?['username']?.toString() ?? 'unknown';
+                            final avatarUrl = profile?['avatar_url']?.toString();
+                            final initial = username.isEmpty
+                                ? '?'
+                                : username[0].toUpperCase();
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                              leading: CircleAvatar(
+                                radius: 22,
+                                backgroundColor: context.socialSurface,
+                                backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
+                                    ? CachedNetworkImageProvider(avatarUrl)
+                                    : null,
+                                child: avatarUrl == null || avatarUrl.isEmpty
+                                    ? Text(
+                                        initial,
+                                        style: TextStyle(
+                                          color: context.socialText,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              title: Text(
+                                profile?['display_name']?.toString() ?? username,
+                                style: TextStyle(
+                                  color: context.socialText,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '@$username',
+                                style: TextStyle(
+                                  color: context.socialSecondaryText,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              onTap: username.isEmpty
+                                  ? null
+                                  : () {
+                                      Navigator.of(context).pop();
+                                      context.push('/user/$username');
+                                    },
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
       ),
     );
   }

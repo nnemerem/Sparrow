@@ -36,9 +36,8 @@ android {
         versionName = flutter.versionName
     }
 
-    // Stable release identity: the keystore in android/key is committed,
-    // so CI and local builds share one signature and installs update in
-    // place instead of Android treating each build as a different app.
+    // Optional local/release signing identity. Test CI has no signing secrets
+    // and falls back to the debug signature; never commit keystores or passwords.
     val keystoreProps = Properties().apply {
         val f = rootProject.file("key/sparrow-keystore.properties")
         if (f.exists()) f.inputStream().use { load(it) }

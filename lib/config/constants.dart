@@ -16,6 +16,10 @@ class SparrowConstants {
     defaultValue: 'your-anon-key-here',
   );
 
+  // HTTPS origin of the always-on private Node/FFmpeg service. No R2 or
+  // service-role credential is ever embedded in the Flutter application.
+  static const String audioApiUrl = String.fromEnvironment('AUDIO_API_URL');
+
   // Route names
   static const String routeSplash = '/splash';
   static const String routeLogin = '/login';
@@ -30,6 +34,8 @@ class SparrowConstants {
   static const String routeCreateChirp = '/create/chirp';
   static const String routeCreateReel = '/create/reel';
   static const String routeCreateStory = '/create/story';
+  static const String routeAudioStudio = '/audio/studio';
+  static const String routeAudioSettings = '/audio/settings';
   static const String routeChirpDetail = '/chirp/:id';
   static const String routeReelDetail = '/reel/:id';
   static const String routeUserProfile = '/user/:username';
@@ -43,8 +49,6 @@ class SparrowConstants {
   static const String routeFollowRequests = '/profile/follow-requests';
   static const String routeNotificationPreferences =
       '/profile/notification-preferences';
-  static const String routeDeactivateAccount = '/profile/deactivate-account';
-  static const String routeDeleteAccount = '/profile/delete-account';
   static const String routeHiddenWords = '/profile/hidden-words';
   static const String routeCommentFilters = '/profile/comment-filters';
   static const String routeAppPreferences = '/profile/preferences';
@@ -65,6 +69,7 @@ class SparrowConstants {
   static const String bucketChirps = 'posts';
   static const String bucketReels = 'reels';
   static const String bucketStories = 'stories';
+  static const String bucketChat = 'chat';
 
   // Database tables
   static const String tableProfiles = 'profiles';
@@ -111,14 +116,19 @@ class SparrowConstants {
   static const String tableReports = 'reports';
   static const String tableAppeals = 'appeals';
   static const String tableContentFlags = 'content_flags';
+  static const String tableAudioAssets = 'audio_assets';
+  static const String tableAudioReports = 'audio_reports';
+  static const String tableAudioRenderJobs = 'audio_render_jobs';
 
   // Chirp types
   static const String chirpTypeImage = 'image';
   static const String chirpTypeCarousel = 'carousel';
   static const String chirpTypeVideo = 'video';
 
-  // Reel settings
+  // Reel settings. Longer sources may be trimmed, but published output and
+  // the private FFmpeg route independently enforce the 90-second limit.
   static const int maxReelDurationSeconds = 90;
+  static const int maxReelSourceDurationSeconds = 600;
   static const int maxStoryDurationSeconds = 15;
 
   // Pagination
@@ -126,15 +136,15 @@ class SparrowConstants {
   static const int maxPageSize = 50;
 
   // UI constants
-  static const double storyRingSize = 72;
-  static const double storyRingStrokeWidth = 3;
+  static const double storyRingSize = 68;
+  static const double storyRingStrokeWidth = 2;
   static const double avatarSizeSmall = 32;
-  static const double avatarSizeMedium = 40;
+  static const double avatarSizeMedium = 32;
   static const double avatarSizeLarge = 80;
   static const double avatarSizeXLarge = 120;
-  static const double bottomNavHeight = 92;
-  static const double topNavHeight = 56;
-  static const double maxContentWidth = 614;
+  static const double bottomNavHeight = 52;
+  static const double topNavHeight = 52;
+  static const double maxContentWidth = 470;
   static const double borderRadiusSmall = 8;
   static const double borderRadiusMedium = 12;
   static const double borderRadiusLarge = 16;
@@ -145,11 +155,6 @@ class SparrowConstants {
   static const Duration animationFast = Duration(milliseconds: 150);
   static const Duration animationNormal = Duration(milliseconds: 250);
   static const Duration animationSlow = Duration(milliseconds: 350);
-
-  // Default placeholder images
-  static const String placeholderAvatar = 'https://api.dicebear.com/7.x/avataaars/svg?seed=';
-  static const String placeholderChirp = 'https://picsum.photos/seed/sparrow/614/614';
-  static const String placeholderReel = 'https://picsum.photos/seed/sparrow_reel/340/600';
 
   // Regex patterns
   static final RegExp usernameRegex = RegExp(r'^[a-zA-Z0-9._]{1,30}$');
@@ -167,10 +172,4 @@ class SparrowConstants {
   // Creator tools routes
   static const String routeCreatorDashboard = '/profile/creator/dashboard';
   static const String routeCreatorInsights = '/profile/creator/insights';
-  static const String routeCreatorScheduled = '/profile/creator/scheduled';
-  static const String routeAccountSwitching = '/profile/creator/account-switching';
-
-  // Creator tools tables
-  static const String tableCreatorInsights = 'creator_insights';
-  static const String tableScheduledPosts = 'scheduled_posts';
 }

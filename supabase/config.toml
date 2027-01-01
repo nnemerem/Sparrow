@@ -1,4 +1,5 @@
-project_id = "booknest"
+project_id = "sparrow"
 
-[functions.booknest-api]
-verify_jwt = true
+# Hosted commands in CI use an explicit --remote="$SUPABASE_ID" target.
+# The legacy BookNest Edge Function is not used by the Sparrow Flutter app and
+# is intentionally not deployed by the Sparrow migration/build workflows.

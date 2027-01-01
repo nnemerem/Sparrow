@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 /// Where animated emoji assets are served from.
 enum AnimatedEmojiSource {
   /// Bundled in the app (flutter assets).

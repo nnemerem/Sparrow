@@ -4,7 +4,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 
 class AuthGuard {
-  static bool get isAuthenticated => Supabase.instance.client.auth.currentSession != null;
+  static bool get isAuthenticated {
+    final session = Supabase.instance.client.auth.currentSession;
+    return session != null && !session.user.isAnonymous;
+  }
 
   static Future<void> run(
     BuildContext context, {
@@ -12,17 +15,20 @@ class AuthGuard {
     String? message,
     String? actionName,
   }) async {
-    if (isAuthenticated) {
+    // Anonymous Supabase sessions still have a currentSession, so guest mode
+    // must be checked before the broader authenticated-session check.
+    if (GuestMode.isGuestMode) {
+      if (actionName != null && GuestMode.requiresAuth(actionName)) {
+        if (context.mounted) {
+          GuestMode.showAuthRequired(context, actionName.replaceAll('_', ' '));
+        }
+        return;
+      }
       onAuthenticated();
       return;
     }
 
-    // Check if guest mode
-    if (GuestMode.isGuestMode) {
-      if (actionName != null && GuestMode.requiresAuth(actionName)) {
-        GuestMode.showAuthRequired(context, actionName.replaceAll('_', ' '));
-        return;
-      }
+    if (isAuthenticated) {
       onAuthenticated();
       return;
     }
@@ -45,9 +51,13 @@ class AuthGuard {
   }
 
   static void requireAuth(BuildContext context, {String? redirectTo}) {
-    if (!isAuthenticated && !GuestMode.isGuestMode) {
-      context.go(redirectTo ?? '/login');
+    if (isAuthenticated) return;
+    if (!context.mounted) return;
+    if (GuestMode.isGuestMode) {
+      GuestMode.showAuthRequired(context, 'continue');
+      return;
     }
+    context.go(redirectTo ?? '/login');
   }
 
   static Future<T?> guardAsync<T>(
@@ -56,31 +66,32 @@ class AuthGuard {
     String? message,
     String? actionName,
   }) async {
-    if (!isAuthenticated) {
-      if (GuestMode.isGuestMode) {
-        if (actionName != null && GuestMode.requiresAuth(actionName)) {
-          if (context.mounted) {
-            GuestMode.showAuthRequired(context, actionName.replaceAll('_', ' '));
-          }
-          return null;
-        }
-      } else {
+    if (GuestMode.isGuestMode) {
+      if (actionName != null && GuestMode.requiresAuth(actionName)) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(message ?? 'Please sign in to continue.'),
-              action: SnackBarAction(
-                label: 'Sign In',
-                textColor: Theme.of(context).colorScheme.primary,
-                onPressed: () => context.go('/login'),
-              ),
-              duration: const Duration(seconds: 4),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          GuestMode.showAuthRequired(context, actionName.replaceAll('_', ' '));
         }
         return null;
       }
+      return await action();
+    }
+
+    if (!isAuthenticated) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message ?? 'Please sign in to continue.'),
+            action: SnackBarAction(
+              label: 'Sign In',
+              textColor: Theme.of(context).colorScheme.primary,
+              onPressed: () => context.go('/login'),
+            ),
+            duration: const Duration(seconds: 4),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return null;
     }
     return await action();
   }

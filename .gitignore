@@ -43,15 +43,16 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
-# Signing identity — tracked today for shared CI/local signatures; moves to
-# CI secrets at publish rotation (see CHECKLIST.md). Once untracked, these
-# lines keep them out forever.
-/android/key/booknest-release.jks
-/android/key/booknest-keystore.properties
+# Local/release signing identities stay out of Git. CI can restore an
+# explicitly approved identity from Actions secrets when a release needs it.
+/android/key/*.jks
+/android/key/*.keystore
+/android/key/*keystore.properties
 
 # ── BookNest secrets — real credentials NEVER enter Git ──────────────────
 .env
 .env.*
+!backend/audio-service/.env.example
 backend/secrets.local.env
 
 # Supabase CLI local artifacts
@@ -61,3 +62,6 @@ supabase/.deno/
 
 # Local Supabase config (contains credentials - never commit!)
 lib/config/supabase_config.dart
+
+# Node.js dependencies (installed from lockfiles, never committed)
+node_modules/

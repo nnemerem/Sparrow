@@ -4,9 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/services/media_service.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -25,6 +28,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Map<String, dynamic>? _profile;
   File? _selectedImage;
   String? _avatarUrl;
+  String? _storedAvatarUrl;
   bool _isLoading = true;
   bool _isSaving = false;
   final ImagePicker _picker = ImagePicker();
@@ -58,6 +62,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           _bioController.text = profile?['bio'] ?? '';
           _websiteController.text = profile?['website'] ?? '';
           _avatarUrl = profile?['avatar_url'];
+          _storedAvatarUrl = _avatarUrl;
           _isLoading = false;
         });
       }
@@ -203,33 +208,54 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     setState(() => _isSaving = true);
 
+    UploadedMedia? uploadedAvatar;
+    var profileUpdated = false;
+    var profileWriteAttempted = false;
     try {
       final currentUserId = SupabaseService().currentUser?.id;
-      if (currentUserId == null) return;
-
-      String? newAvatarUrl = _avatarUrl;
-
-      // Upload new avatar if selected
-      if (_selectedImage != null) {
-        final bytes = await _selectedImage!.readAsBytes();
-        final fileName = '${currentUserId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        newAvatarUrl = await SupabaseService().uploadFile(
-          bucket: SparrowConstants.bucketAvatars,
-          path: fileName,
-          bytes: bytes,
-          contentType: 'image/jpeg',
-        );
+      if (currentUserId == null) {
+        throw StateError('Sign in before updating a profile.');
       }
 
-      // Update profile
+      String? newAvatarUrl = _avatarUrl;
+      if (_selectedImage != null) {
+        final bytes = await _selectedImage!.readAsBytes();
+        uploadedAvatar = await SupabaseService().uploadMedia(
+          bucket: SparrowConstants.bucketAvatars,
+          path: '$currentUserId/${const Uuid().v4()}',
+          bytes: bytes,
+        );
+        if (uploadedAvatar.spec.kind != MediaUploadKind.image) {
+          throw const MediaValidationException('An avatar must be an image.');
+        }
+        newAvatarUrl = uploadedAvatar.reference;
+      }
+
+      // An update response can be lost after the new avatar reference commits.
+      // Never clean up the new object once this write has been attempted.
+      profileWriteAttempted = true;
       await SupabaseService().updateProfile(
         userId: currentUserId,
         username: _usernameController.text.trim(),
         displayName: _displayNameController.text.trim(),
         bio: _bioController.text.trim(),
         avatarUrl: newAvatarUrl,
-        website: _websiteController.text.trim().isEmpty ? null : _websiteController.text.trim(),
+        website: _websiteController.text.trim().isEmpty
+            ? null
+            : _websiteController.text.trim(),
+        clearAvatar: newAvatarUrl == null,
+        clearWebsite: _websiteController.text.trim().isEmpty,
       );
+      profileUpdated = true;
+      final previousAvatarUrl = _storedAvatarUrl;
+      _storedAvatarUrl = newAvatarUrl;
+
+      if (previousAvatarUrl != null && previousAvatarUrl != newAvatarUrl) {
+        final previous = MediaService.parseAvatarReference(previousAvatarUrl);
+        if (previous != null && previous.path.split('/').first == currentUserId) {
+          await SupabaseService().deleteFile(previous.bucket, previous.path);
+        }
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -241,10 +267,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         context.pop();
       }
     } catch (e) {
+      var message = profileUpdated
+          ? 'Profile was updated, but previous-avatar cleanup needs attention: $e'
+          : 'Failed to update profile: $e';
+      final newAvatar = uploadedAvatar;
+      if (!profileWriteAttempted && newAvatar != null) {
+        final cleanupError = await SupabaseService().cleanupUploadedMedia([newAvatar]);
+        if (cleanupError != null) message = '$message\n$cleanupError';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to update profile: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: SparrowColors.error,
             behavior: SnackBarBehavior.floating,
           ),

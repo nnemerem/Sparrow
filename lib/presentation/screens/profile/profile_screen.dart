@@ -4,14 +4,17 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/router.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/core/utils/chirp_sort.dart';
+import 'package:sparrow/core/utils/social_feed_format.dart';
 import 'package:sparrow/presentation/components/followers_list_sheet.dart';
 import 'package:sparrow/presentation/components/update_banner.dart';
 import 'package:sparrow/presentation/components/share_sheet.dart';
+import 'package:sparrow/presentation/components/sparrow_bottom_nav.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -52,9 +55,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void didPopNext() {
     super.didPopNext();
-    _loadProfile();
-    _loadSavedPosts();
-    _loadLikedPosts();
+    _loadAll();
   }
 
   @override
@@ -78,7 +79,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           _profile = profile;
           _followersCount = followersCount;
           _followingCount = followingCount;
-          _postsCount = profile?['posts_count'] as int? ?? 0;
           _isLoading = false;
         });
       }
@@ -90,6 +90,22 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _loadAll() async {
+    if (GuestMode.isGuestMode || SupabaseService().currentUser == null) {
+      if (mounted) {
+        setState(() {
+          _profile = null;
+          _chirps = [];
+          _reels = [];
+          _savedPosts = [];
+          _likedPosts = [];
+          _collections = [];
+          _collectionItems = {};
+          _isLoading = false;
+        });
+      }
+      return;
+    }
+
     await Future.wait([
       _loadProfile(),
       _loadPosts(),
@@ -98,6 +114,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       _loadLikedPosts(),
       _loadCollections(),
     ]);
+    final selectedCollectionId = _selectedCollectionId;
+    if (selectedCollectionId != null) {
+      await _loadCollectionItems(selectedCollectionId);
+    }
   }
 
   Future<void> _loadPosts() async {
@@ -116,6 +136,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (mounted) {
         setState(() {
           _chirps = chirps;
+          _postsCount = chirps.length;
         });
       }
     } catch (e) {
@@ -149,35 +170,30 @@ class _ProfileScreenState extends State<ProfileScreen>
       final currentUserId = SupabaseService().currentUser?.id;
       if (currentUserId == null) return;
 
-      final postResponse = await SupabaseService().client
+      final response = await SupabaseService().client
           .from(SparrowConstants.tableSavedChirps)
-          .select('chirp_id, posts:posts(*)')
+          .select('post_id, reel_id, posts:posts(*), reels:reels(*)')
           .eq('user_id', currentUserId)
           .order('created_at', ascending: false);
 
-      final savedPosts = (postResponse as List)
-          .where((row) => row['posts'] != null)
-          .map((row) => row['posts'] as Map<String, dynamic>)
-          .toList();
-
-      final reelResponse = await SupabaseService().client
-          .from(SparrowConstants.tableSavedChirps)
-          .select('reel_id, reels:reels(*)')
-          .eq('user_id', currentUserId)
-          .order('created_at', ascending: false);
-
-      final savedReels = (reelResponse as List)
-          .where((row) => row['reels'] != null)
-          .map((row) => {...(row['reels'] as Map<String, dynamic>), '_isReel': true})
-          .toList();
-
-      if (mounted) {
-        setState(() {
-          _savedPosts = [...savedPosts, ...savedReels];
-        });
+      final savedItems = <Map<String, dynamic>>[];
+      for (final row in List<Map<String, dynamic>>.from(response)) {
+        final post = row['posts'];
+        final reel = row['reels'];
+        if (post is Map) {
+          savedItems.add(Map<String, dynamic>.from(post));
+        }
+        if (reel is Map) {
+          savedItems.add({
+            ...Map<String, dynamic>.from(reel),
+            '_isReel': true,
+          });
+        }
       }
-    } catch (e) {
-      // Ignore — saved list is non-critical
+
+      if (mounted) setState(() => _savedPosts = savedItems);
+    } catch (_) {
+      // Saved items are non-critical; keep the rest of the profile usable.
     }
   }
 
@@ -274,45 +290,55 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _loadLikedPosts() async {
-    try {
-      final currentUserId = SupabaseService().currentUser?.id;
-      if (currentUserId == null) return;
+    final currentUserId = SupabaseService().currentUser?.id;
+    if (currentUserId == null) return;
 
-      final postResponse = await SupabaseService().client
-          .from('post_likes')
-          .select('chirp_id, posts:posts(*)')
-          .eq('user_id', currentUserId)
-          .order('created_at', ascending: false);
-
-      final likedPosts = (postResponse as List)
-          .where((row) => row['posts'] != null)
-          .map((row) => row['posts'] as Map<String, dynamic>)
-          .toList();
-
-      final reelResponse = await SupabaseService().client
-          .from('reel_likes')
-          .select('reel_id, reels:reels(*)')
-          .eq('user_id', currentUserId)
-          .order('created_at', ascending: false);
-
-      final likedReels = (reelResponse as List)
-          .where((row) => row['reels'] != null)
-          .map((row) => {...(row['reels'] as Map<String, dynamic>), '_isReel': true})
-          .toList();
-
-      if (mounted) {
-        setState(() {
-          _likedPosts = [...likedPosts, ...likedReels];
-        });
+    Future<List<Map<String, dynamic>>> loadLikes(
+      String table,
+      String relation,
+      bool isReel,
+    ) async {
+      try {
+        final response = await SupabaseService().client
+            .from(table)
+            .select('created_at, $relation:$relation(*)')
+            .eq('user_id', currentUserId)
+            .order('created_at', ascending: false);
+        final items = <Map<String, dynamic>>[];
+        for (final row in List<Map<String, dynamic>>.from(response)) {
+          final media = row[relation];
+          if (media is Map) {
+            items.add({
+              ...Map<String, dynamic>.from(media),
+              '_likedAt': row['created_at'],
+              if (isReel) '_isReel': true,
+            });
+          }
+        }
+        return items;
+      } catch (_) {
+        // A failure in one media type must not hide the other type.
+        return [];
       }
-    } catch (e) {
-      // Ignore — fluttered list is non-critical
     }
+
+    final results = await Future.wait([
+      loadLikes('post_likes', 'posts', false),
+      loadLikes('reel_likes', 'reels', true),
+    ]);
+    final likedItems = [...results[0], ...results[1]];
+    likedItems.sort((a, b) {
+      final aDate = DateTime.tryParse(a['_likedAt']?.toString() ?? '');
+      final bDate = DateTime.tryParse(b['_likedAt']?.toString() ?? '');
+      if (aDate == null || bDate == null) return 0;
+      return bDate.compareTo(aDate);
+    });
+    if (mounted) setState(() => _likedPosts = likedItems);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isGuest = GuestMode.isGuestMode;
+    final isGuest = GuestMode.isGuestMode || SupabaseService().currentUser == null;
     return Scaffold(
       backgroundColor: SparrowColors.background,
       appBar: AppBar(
@@ -352,7 +378,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 width: 26,
                 height: 26,
               ),
-              onPressed: () => context.go(SparrowConstants.routeCreateChirp),
+              onPressed: () => SparrowBottomNav.showCreateOptions(context),
             ),
           IconButton(
             icon: SvgPicture.asset(
@@ -366,45 +392,28 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: SparrowColors.primary))
-          : RefreshIndicator(
+          : isGuest
+              ? _buildGuestProfile()
+              : RefreshIndicator(
               onRefresh: _loadAll,
               color: SparrowColors.primary,
               backgroundColor: SparrowColors.surface,
-              child: CustomScrollView(
-                slivers: [
-                  // Update banner (if a newer release is published)
+              child: NestedScrollView(
+                headerSliverBuilder: (context, innerBoxIsScrolled) => [
                   const SliverToBoxAdapter(child: UpdateBanner()),
-
-                  // Profile header
                   SliverToBoxAdapter(child: _buildProfileHeader()),
-
-                  // Stats
-                  SliverToBoxAdapter(child: _buildStats()),
-
-                  // Bio
                   SliverToBoxAdapter(child: _buildBio()),
-
-                  // Edit profile button
                   SliverToBoxAdapter(child: _buildActionButtons()),
-
-                  // Tab bar
                   SliverPersistentHeader(
                     pinned: true,
                     delegate: _SliverTabBarDelegate(
                       TabBar(
                         controller: _tabController,
+                        dividerColor: SparrowColors.border,
                         indicatorColor: SparrowColors.primary,
-                        indicatorWeight: 3,
+                        indicatorWeight: 2,
                         labelColor: SparrowColors.textPrimary,
                         unselectedLabelColor: SparrowColors.textSecondary,
-                        labelStyle: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        unselectedLabelStyle: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
                         tabs: [
                           Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24)),
                           Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
@@ -414,82 +423,126 @@ class _ProfileScreenState extends State<ProfileScreen>
                       ),
                     ),
                   ),
-
-                  // Tab content
-                  TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildPostsGrid(),
-                      _buildReelsGrid(),
-                      _buildSavedGrid(),
-                      _buildLikedGrid(),
-                    ],
-                  ),
                 ],
+                body: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildPostsGrid(),
+                    _buildReelsGrid(),
+                    _buildSavedGrid(),
+                    _buildLikedGrid(),
+                  ],
+                ),
               ),
             ),
     );
   }
 
+  Widget _buildGuestProfile() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SvgPicture.asset(
+              'assets/icons/profile.svg',
+              width: 64,
+              height: 64,
+              colorFilter: ColorFilter.mode(
+                SparrowColors.textTertiary,
+                BlendMode.srcIn,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Sign in to view your profile',
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Your Chirps, Reels, Saved items, Collections, and flutters will appear here.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: SparrowColors.textSecondary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () => GuestMode.showAuthRequired(
+                context,
+                'view your profile',
+              ),
+              child: const Text('Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildProfileHeader() {
-    return Container(
+    final username = _profile?['username']?.toString() ?? '';
+    final avatarUrl = _profile?['avatar_url']?.toString();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
+    final initial = username.isEmpty ? '?' : username[0].toUpperCase();
+
+    return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Row(
         children: [
           CircleAvatar(
             radius: SparrowConstants.avatarSizeLarge / 2,
             backgroundColor: SparrowColors.surfaceVariant,
-            backgroundImage: _profile?['avatar_url'] != null
-                ? CachedNetworkImageProvider(_profile!['avatar_url'])
-                : null,
-            child: _profile?['avatar_url'] == null
-                ? Text(
-                    _profile?['username']?[0]?.toUpperCase() ?? '?',
+            backgroundImage: hasAvatar ? CachedNetworkImageProvider(avatarUrl) : null,
+            child: hasAvatar
+                ? null
+                : Text(
+                    initial,
                     style: const TextStyle(
                       color: SparrowColors.textPrimary,
                       fontWeight: FontWeight.w600,
                       fontSize: 32,
                     ),
-                  )
-                : null,
+                  ),
           ),
+          const SizedBox(width: 16),
+          Expanded(child: _buildStats()),
         ],
       ),
     );
   }
 
   Widget _buildStats() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          _StatItem(
-            count: _postsCount,
-            label: 'Posts',
-            onTap: () => _tabController.animateTo(0),
-          ),
-          _StatItem(
-            count: _followersCount,
-            label: 'Followers',
-            onTap: () {
-              final id = SupabaseService().currentUser?.id;
-              if (id != null) {
-                FollowersListSheet.show(context, profileId: id, isFollowers: true);
-              }
-            },
-          ),
-          _StatItem(
-            count: _followingCount,
-            label: 'Following',
-            onTap: () {
-              final id = SupabaseService().currentUser?.id;
-              if (id != null) {
-                FollowersListSheet.show(context, profileId: id, isFollowers: false);
-              }
-            },
-          ),
-        ],
-      ),
+    return Row(
+      children: [
+        _StatItem(
+          count: _postsCount,
+          label: 'Posts',
+          onTap: () => _tabController.animateTo(0),
+        ),
+        _StatItem(
+          count: _followersCount,
+          label: 'Followers',
+          onTap: () {
+            final id = SupabaseService().currentUser?.id;
+            if (id != null) {
+              FollowersListSheet.show(context, profileId: id, isFollowers: true);
+            }
+          },
+        ),
+        _StatItem(
+          count: _followingCount,
+          label: 'Following',
+          onTap: () {
+            final id = SupabaseService().currentUser?.id;
+            if (id != null) {
+              FollowersListSheet.show(context, profileId: id, isFollowers: false);
+            }
+          },
+        ),
+      ],
     );
   }
 
@@ -550,7 +603,25 @@ class _ProfileScreenState extends State<ProfileScreen>
               child: const Text('Edit Profile'),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ElevatedButton.icon(
+              onPressed: () => SparrowBottomNav.showCreateOptions(context),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusFull),
+                ),
+              ),
+              icon: SvgPicture.asset(
+                'assets/icons/plus.svg',
+                width: 18,
+                height: 18,
+              ),
+              label: const Text('Create'),
+            ),
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton(
               onPressed: () => context.go(SparrowConstants.routeSettings),
@@ -578,15 +649,13 @@ class _ProfileScreenState extends State<ProfileScreen>
           mainAxisSpacing: 2,
           childAspectRatio: 1,
         ),
-        physics: const NeverScrollableScrollPhysics(),
-        shrinkWrap: true,
         itemCount: _likedPosts.length,
         itemBuilder: (context, index) {
           final item = _likedPosts[index];
           if (item['_isReel'] == true) {
-            return _buildReelGridItem(item);
+            return _buildReelGridItem(item, likedView: true);
           }
-          return _buildGridItem(item);
+          return _buildGridItem(item, likedView: true);
         },
       );
     }
@@ -672,17 +741,6 @@ class _ProfileScreenState extends State<ProfileScreen>
             .eq('id', item['id'] as String)
             .eq('user_id', currentUserId);
 
-        if (!isReel) {
-          try {
-            await SupabaseService().client.rpc(
-              'decrement_posts_count',
-              params: {'user_id': currentUserId},
-            );
-          } catch (_) {
-            // Counter is cosmetic
-          }
-        }
-
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -751,8 +809,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         mainAxisSpacing: 2,
         childAspectRatio: 1,
       ),
-      physics: const NeverScrollableScrollPhysics(),
-      shrinkWrap: true,
       itemCount: _chirps.length,
       itemBuilder: (context, index) => _buildGridItem(_chirps[index]),
     );
@@ -768,8 +824,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           mainAxisSpacing: 2,
           childAspectRatio: 1,
         ),
-        physics: const NeverScrollableScrollPhysics(),
-        shrinkWrap: true,
         itemCount: _reels.length,
         itemBuilder: (context, index) => _buildReelGridItem(_reels[index]),
       );
@@ -923,15 +977,21 @@ class _ProfileScreenState extends State<ProfileScreen>
                     mainAxisSpacing: 2,
                     childAspectRatio: 1,
                   ),
-                  physics: const NeverScrollableScrollPhysics(),
-                  shrinkWrap: true,
                   itemCount: itemsForCollection.length,
                   itemBuilder: (context, index) {
                     final item = itemsForCollection[index];
                     if (item['_isReel'] == true) {
-                      return _buildReelGridItem(item);
+                      return _buildReelGridItem(
+                        item,
+                        savedView: true,
+                        collectionId: _selectedCollectionId,
+                      );
                     }
-                    return _buildGridItem(item);
+                    return _buildGridItem(
+                      item,
+                      savedView: true,
+                      collectionId: _selectedCollectionId,
+                    );
                   },
                 ),
         ),
@@ -1033,23 +1093,37 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  Widget _buildGridItem(Map<String, dynamic> chirp) {
+  Widget _buildGridItem(
+    Map<String, dynamic> chirp, {
+    bool savedView = false,
+    bool likedView = false,
+    String? collectionId,
+  }) {
     final mediaUrls = _getMediaUrls(chirp);
     if (mediaUrls.isEmpty) return const SizedBox.shrink();
 
     final mediaUrl = mediaUrls.first;
-    final isVideo = chirp['media']?.firstWhere(
-      (m) => m['url'] == mediaUrl,
-      orElse: () => <String, dynamic>{},
-    )['type'] == 'video';
+    final media = chirp['media'] as List<dynamic>? ?? const [];
+    final selectedMedia = media.cast<dynamic>().firstWhere(
+      (m) => m is Map && m['url'] == mediaUrl,
+      orElse: () => const <String, dynamic>{},
+    );
+    final isVideo = selectedMedia is Map && selectedMedia['type'] == 'video';
 
     return GestureDetector(
-      onTap: () => context.go('${SparrowConstants.routeFeed}/chirp/${chirp['id']}'),
-      onLongPress: () => _confirmDeleteGridItem(chirp),
+      onTap: () => context.push('${SparrowConstants.routeFeed}/chirp/${chirp['id']}'),
+      onLongPress: () => savedView || likedView
+          ? _showGridItemActions(
+              chirp,
+              savedView: savedView,
+              likedView: likedView,
+              collectionId: collectionId,
+            )
+          : _confirmDeleteGridItem(chirp),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: mediaUrl,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
@@ -1114,17 +1188,30 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  Widget _buildReelGridItem(Map<String, dynamic> reel) {
+  Widget _buildReelGridItem(
+    Map<String, dynamic> reel, {
+    bool savedView = false,
+    bool likedView = false,
+    String? collectionId,
+  }) {
     final thumb = reel['thumbnail_url'] as String? ?? reel['video_url'] as String?;
     if (thumb == null || thumb.isEmpty) return const SizedBox.shrink();
 
     return GestureDetector(
-      onTap: () => context.go('${SparrowConstants.routeReels}/reel/${reel['id']}'),
-      onLongPress: () => _confirmDeleteGridItem(reel, isReel: true),
+      onTap: () => context.push('${SparrowConstants.routeReels}/reel/${reel['id']}'),
+      onLongPress: () => savedView || likedView
+          ? _showGridItemActions(
+              reel,
+              isReel: true,
+              savedView: savedView,
+              likedView: likedView,
+              collectionId: collectionId,
+            )
+          : _confirmDeleteGridItem(reel, isReel: true),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: thumb,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
@@ -1168,13 +1255,130 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
+  void _showGridItemActions(
+    Map<String, dynamic> item, {
+    bool isReel = false,
+    bool savedView = false,
+    bool likedView = false,
+    String? collectionId,
+  }) {
+    final mediaName = isReel ? 'reel' : 'chirp';
+    final actionLabel = likedView
+        ? 'Remove flutter'
+        : collectionId != null
+            ? 'Remove from collection'
+            : 'Unsave $mediaName';
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: SparrowColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: SvgPicture.asset(
+                likedView
+                    ? 'assets/icons/heart.svg'
+                    : 'assets/icons/bookmark.svg',
+                width: 24,
+                height: 24,
+              ),
+              title: Text(actionLabel),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _removeGridItem(
+                  item,
+                  isReel: isReel,
+                  savedView: savedView,
+                  likedView: likedView,
+                  collectionId: collectionId,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _removeGridItem(
+    Map<String, dynamic> item, {
+    bool isReel = false,
+    bool savedView = false,
+    bool likedView = false,
+    String? collectionId,
+  }) {
+    AuthGuard.run(context, onAuthenticated: () async {
+      final userId = SupabaseService().currentUser?.id;
+      final itemId = item['id'] as String?;
+      if (userId == null || itemId == null) return;
+      try {
+        if (likedView) {
+          await SupabaseService().client
+              .from(isReel ? 'reel_likes' : 'post_likes')
+              .delete()
+              .eq('user_id', userId)
+              .eq(isReel ? 'reel_id' : 'post_id', itemId);
+        } else if (savedView && collectionId != null) {
+          await SupabaseService().removeFromCollection(
+            collectionId: collectionId,
+            chirpId: isReel ? null : itemId,
+            reelId: isReel ? itemId : null,
+          );
+        } else if (savedView) {
+          await SupabaseService().client
+              .from(SparrowConstants.tableSavedChirps)
+              .delete()
+              .eq('user_id', userId)
+              .eq(isReel ? 'reel_id' : 'post_id', itemId);
+        } else {
+          return;
+        }
+
+        if (!mounted) return;
+        final message = likedView
+            ? 'Flutter removed'
+            : collectionId != null
+                ? 'Removed from collection'
+                : isReel
+                    ? 'Reel unsaved'
+                    : 'Chirp unsaved';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        await _loadAll();
+        final selectedCollectionId = _selectedCollectionId;
+        if (selectedCollectionId != null) {
+          await _loadCollectionItems(selectedCollectionId);
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Could not update item: $error'),
+              backgroundColor: SparrowColors.error,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
+    }, actionName: likedView ? 'flutter' : 'save');
+  }
+
   List<String> _getMediaUrls(Map<String, dynamic> chirp) {
     final media = chirp['media'] as List<dynamic>?;
     if (media == null) return [];
 
     return media
-        .where((m) => m['url'] != null && m['url'].toString().isNotEmpty)
-        .map((m) => m['url'] as String)
+        .where((m) =>
+            m is Map &&
+            m['url'] != null &&
+            m['url'].toString().isNotEmpty)
+        .map((m) => m['url'].toString())
         .toList();
   }
 
@@ -1313,7 +1517,7 @@ class _StatItem extends StatelessWidget {
         child: Column(
           children: [
             Text(
-              _formatCount(count),
+              formatSocialCount(count),
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -1331,14 +1535,7 @@ class _StatItem extends StatelessWidget {
     );
   }
 
-  String _formatCount(int count) {
-    if (count >= 1000000) {
-      return '${(count / 1000000).toStringAsFixed(1)}M';
-    } else if (count >= 1000) {
-      return '${(count / 1000).toStringAsFixed(1)}K';
-    }
-    return count.toString();
-  }
+
 }
 
 class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {

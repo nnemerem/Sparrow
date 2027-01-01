@@ -18,12 +18,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoading = true;
   bool _isPrivate = false;
   bool _isLoadingPrivate = false;
+  bool _isModerator = false;
 
   @override
   void initState() {
     super.initState();
     _loadProfile();
     _loadPrivateStatus();
+    _loadModeratorStatus();
+  }
+
+  Future<void> _loadModeratorStatus() async {
+    try {
+      final isModerator = await SupabaseService().isModerator();
+      if (mounted) setState(() => _isModerator = isModerator);
+    } catch (error) {
+      // Fail closed: an unavailable role check must not expose staff links.
+      debugPrint('Moderator status check failed: $error');
+      if (mounted) setState(() => _isModerator = false);
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -113,24 +126,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (_) => _togglePrivateAccount(),
                 ),
                 _SettingsTile(
-                  iconAsset: 'assets/icons/article.svg',
-                  title: 'Download Your Data',
-                  subtitle: 'Request a copy of your chirps, reels, and messages',
-                  onTap: () => _showComingSoon('Download Your Data'),
-                ),
-                _SettingsTile(
-                  iconAsset: 'assets/icons/delete.svg',
-                  title: 'Deactivate Account',
-                  subtitle: 'Temporarily disable your account',
-                  onTap: () => context.go(SparrowConstants.routeDeactivateAccount),
-                  destructive: true,
-                ),
-                _SettingsTile(
-                  iconAsset: 'assets/icons/delete.svg',
-                  title: 'Delete Account',
-                  subtitle: 'Permanently delete your account and data',
-                  onTap: () => context.go(SparrowConstants.routeDeleteAccount),
-                  destructive: true,
+                  iconAsset: 'assets/icons/flag.svg',
+                  title: 'Appeals',
+                  subtitle: 'Submit an appeal and view moderator responses',
+                  onTap: () => context.go(SparrowConstants.routeAppeals),
                 ),
 
                 const SizedBox(height: 24),
@@ -179,15 +178,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () => context.go(SparrowConstants.routeCommentFilters),
                 ),
 
-                const SizedBox(height: 24),
-                // Moderation (staff)
-                _buildSectionHeader('Moderation'),
-                _SettingsTile(
-                  iconAsset: 'assets/icons/flag.svg',
-                  title: 'Moderation Queue',
-                  subtitle: 'Review pending reports and content flags',
-                  onTap: () => context.go(SparrowConstants.routeModerationQueue),
-                ),
+                if (_isModerator) ...[
+                  const SizedBox(height: 24),
+                  _buildSectionHeader('Moderation'),
+                  _SettingsTile(
+                    iconAsset: 'assets/icons/flag.svg',
+                    title: 'Moderation Queue',
+                    subtitle: 'Review pending reports and content flags',
+                    onTap: () =>
+                        context.go(SparrowConstants.routeModerationQueue),
+                  ),
+                ],
 
                 const SizedBox(height: 24),
                 // Creator Tools
@@ -195,20 +196,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _SettingsTile(
                   iconAsset: 'assets/icons/info.svg',
                   title: 'Creator Dashboard',
-                  subtitle: 'Reach, impressions, engagement, and follower growth',
+                  subtitle: 'Real content activity, engagement, story views, and followers',
                   onTap: () => context.go(SparrowConstants.routeCreatorDashboard),
-                ),
-                _SettingsTile(
-                  iconAsset: 'assets/icons/history.svg',
-                  title: 'Scheduled Posts',
-                  subtitle: 'Manage content scheduled for future publishing',
-                  onTap: () => context.go(SparrowConstants.routeCreatorScheduled),
-                ),
-                _SettingsTile(
-                  iconAsset: 'assets/icons/person_add.svg',
-                  title: 'Account Switching',
-                  subtitle: 'Manage and switch between linked profiles',
-                  onTap: () => context.go(SparrowConstants.routeAccountSwitching),
                 ),
 
                 const SizedBox(height: 24),
@@ -304,16 +293,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
           color: SparrowColors.textSecondary,
         ),
-      ),
-    );
-  }
-
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature is coming soon.'),
-        backgroundColor: SparrowColors.surfaceElevated,
-        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -437,14 +416,12 @@ class _SettingsTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final bool destructive;
 
   const _SettingsTile({
     required this.iconAsset,
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.destructive = false,
   });
 
   @override
@@ -454,7 +431,7 @@ class _SettingsTile extends StatelessWidget {
       child: Semantics(
         container: true,
         label: '$title. $subtitle',
-        hint: destructive ? 'Double tap to $title. This action cannot be undone.' : 'Double tap to $title.',
+        hint: 'Double tap to $title.',
         button: true,
         child: InkWell(
           onTap: onTap,
@@ -473,7 +450,7 @@ class _SettingsTile extends StatelessWidget {
                   width: 24,
                   height: 24,
                   colorFilter: ColorFilter.mode(
-                    destructive ? SparrowColors.error : SparrowColors.textSecondary,
+                    SparrowColors.textSecondary,
                     BlendMode.srcIn,
                   ),
                 ),
@@ -486,7 +463,6 @@ class _SettingsTile extends StatelessWidget {
                         title,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w500,
-                          color: destructive ? SparrowColors.error : null,
                         ),
                       ),
                       const SizedBox(height: 2),

@@ -224,7 +224,7 @@ class _FollowersListSheetState extends State<FollowersListSheet> {
           : const Icon(Icons.chevron_right, color: SparrowColors.textTertiary),
       onTap: () {
         Navigator.of(context).pop();
-        context.go('/user/$username');
+        context.push('/user/$username');
       },
     );
   }

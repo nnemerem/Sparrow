@@ -12,7 +12,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/media_video_service.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/core/utils/comment_sort.dart';
 import 'package:sparrow/core/utils/comment_filter.dart';
@@ -21,6 +23,7 @@ import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
+import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 
 class ChirpDetailScreen extends StatefulWidget {
   final String chirpId;
@@ -693,7 +696,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             'user_id': userId,
             'post_id': widget.chirpId,
             'created_at': DateTime.now().toIso8601String(),
-          });
+          }, onConflict: 'user_id,post_id');
         }
         if (mounted) {
           setState(() => _isSaved = !_isSaved);
@@ -996,7 +999,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
           GestureDetector(
             onTap: () {
               if (profile?['username'] != null) {
-                context.go('/user/${profile!['username']}');
+                context.push('/user/${profile!['username']}');
               }
             },
             child: CircleAvatar(
@@ -1022,7 +1025,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             child: GestureDetector(
               onTap: () {
                 if (profile?['username'] != null) {
-                  context.go('/user/${profile!['username']}');
+                  context.push('/user/${profile!['username']}');
                 }
               },
               child: Column(
@@ -1127,7 +1130,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             label: altText?.isNotEmpty == true ? altText : (isVideo ? 'Video' : 'Photo'),
             child: isVideo
                 ? _VideoPlayerWidget(videoUrl: mediaUrl)
-                : CachedNetworkImage(
+                : SparrowMediaImage(
               imageUrl: mediaUrl,
               fit: BoxFit.cover,
               width: double.infinity,
@@ -1282,16 +1285,6 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             .delete()
             .eq('id', widget.chirpId)
             .eq('user_id', currentUserId);
-
-        // Best effort counter decrement
-        try {
-          await SupabaseService().client.rpc(
-            'decrement_posts_count',
-            params: {'user_id': currentUserId},
-          );
-        } catch (_) {
-          // Counter is cosmetic
-        }
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1482,11 +1475,14 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
                 title: const Text('Report'),
                 onTap: () {
+                  final rootNavigator = Navigator.of(context, rootNavigator: true);
                   Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Thanks — our team reviews reports'),
-                      behavior: SnackBarBehavior.floating,
+                  rootNavigator.push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ReportScreen(
+                        targetType: 'chirp',
+                        targetId: widget.chirpId,
+                      ),
                     ),
                   );
                 },
@@ -1796,7 +1792,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                         GestureDetector(
                           onTap: () {
                             if (profile?['username'] != null) {
-                              context.go('/user/${profile!['username']}');
+                              context.push('/user/${profile!['username']}');
                             }
                           },
                           child: Text(
@@ -2114,7 +2110,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
           fontWeight: FontWeight.w600,
         ) ?? const TextStyle(color: SparrowColors.primary, fontWeight: FontWeight.w600),
         recognizer: TapGestureRecognizer()
-          ..onTap = () => context.go('/user/$username'),
+          ..onTap = () => context.push('/user/$username'),
       ));
       lastIndex = match.end;
     }
@@ -2212,32 +2208,84 @@ class _VideoPlayerWidget extends StatefulWidget {
 
 class _VideoPlayerWidgetState extends State<_VideoPlayerWidget> {
   late VideoPlayerController _controller;
+  bool _controllerCreated = false;
+  int _initializationGeneration = 0;
   bool _isInitialized = false;
+  bool _hasError = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() {
-            _isInitialized = true;
-            _controller.setLooping(true);
-            _controller.play();
-          });
-        }
-      });
+    _initialize();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoUrl != widget.videoUrl) _initialize();
+  }
+
+  Future<void> _initialize() async {
+    final generation = ++_initializationGeneration;
+    _isInitialized = false;
+    _hasError = false;
+    if (_controllerCreated) {
+      final previous = _controller;
+      _controllerCreated = false;
+      await MediaVideoService.disposeController(previous);
+    }
+    if (!mounted || generation != _initializationGeneration) return;
+    try {
+      final controller = await MediaVideoService.createController(widget.videoUrl);
+      if (!mounted || generation != _initializationGeneration) {
+        await MediaVideoService.disposeController(controller);
+        return;
+      }
+      _controller = controller;
+      _controllerCreated = true;
+      await controller.initialize();
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.setLooping(true);
+      if (!mounted || generation != _initializationGeneration || !_controllerCreated) return;
+      await controller.play();
+      if (mounted && generation == _initializationGeneration && _controllerCreated) {
+        setState(() => _isInitialized = true);
+      }
+    } catch (_) {
+      if (generation == _initializationGeneration && _controllerCreated) {
+        final controller = _controller;
+        _controllerCreated = false;
+        _isInitialized = false;
+        await MediaVideoService.disposeController(controller);
+      }
+      if (mounted && generation == _initializationGeneration) {
+        setState(() => _hasError = true);
+      }
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _initializationGeneration++;
+    _isInitialized = false;
+    if (_controllerCreated) {
+      final controller = _controller;
+      _controllerCreated = false;
+      MediaVideoService.disposeController(controller);
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_isInitialized) {
+    if (_hasError) {
+      return Container(
+        color: SparrowColors.surfaceVariant,
+        height: MediaQuery.of(context).size.width,
+        child: const Center(child: Icon(Icons.videocam_off_outlined)),
+      );
+    }
+    if (!_controllerCreated || !_isInitialized) {
       return Container(
         color: SparrowColors.surfaceVariant,
         height: MediaQuery.of(context).size.width,

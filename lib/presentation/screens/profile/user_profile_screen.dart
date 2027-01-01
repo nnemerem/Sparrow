@@ -4,12 +4,16 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/conversation_service.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/core/utils/chirp_sort.dart';
+import 'package:sparrow/core/utils/social_feed_format.dart';
 import 'package:sparrow/presentation/components/followers_list_sheet.dart';
 import 'package:sparrow/presentation/components/profile_reviews_section.dart';
+import 'package:sparrow/presentation/components/sparrow_bottom_nav.dart';
+import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 
 class UserProfileScreen extends StatefulWidget {
   final String username;
@@ -77,13 +81,11 @@ class _UserProfileScreenState extends State<UserProfileScreen>
           _profile = profile;
           _followersCount = followersCount;
           _followingCount = followingCount;
-          _postsCount = profile['posts_count'] as int? ?? 0;
           _isFollowing = followStatus == 'following';
           _followRequested = followStatus == 'requested';
           _isLoading = false;
         });
-        _loadPosts();
-        _loadReels();
+        await Future.wait([_loadPosts(), _loadReels()]);
       }
     } catch (e) {
       if (mounted) {
@@ -107,6 +109,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
       if (mounted) {
         setState(() {
           _chirps = chirps;
+          _postsCount = chirps.length;
         });
       }
     } catch (e) {
@@ -250,124 +253,107 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                   onRefresh: _loadProfile,
                   color: SparrowColors.primary,
                   backgroundColor: SparrowColors.surface,
-                  child: CustomScrollView(
-                    slivers: [
-                      // Profile header
+                  child: NestedScrollView(
+                    headerSliverBuilder: (context, innerBoxIsScrolled) => [
                       SliverToBoxAdapter(child: _buildProfileHeader()),
-
-                      // Stats
-                      SliverToBoxAdapter(child: _buildStats()),
-
-                      // Bio
                       SliverToBoxAdapter(child: _buildBio()),
-
-                      // Follow/Message buttons
                       SliverToBoxAdapter(child: _buildActionButtons()),
-
-                      // Tab bar
-                      SliverPersistentHeader(
-                        pinned: true,
-                        delegate: _SliverTabBarDelegate(
-                          TabBar(
-                            controller: _tabController,
-                            indicatorColor: SparrowColors.primary,
-                            indicatorWeight: 3,
-                            labelColor: SparrowColors.textPrimary,
-                            unselectedLabelColor: SparrowColors.textSecondary,
-                            labelStyle: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            unselectedLabelStyle: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            tabs: [
-                              Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24)),
-                              Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
-                              const Tab(icon: Icon(Icons.star_outline_rounded)),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      // Tab content
-                      TabBarView(
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: _SliverTabBarDelegate(
+                      TabBar(
                         controller: _tabController,
-                        children: [
-                          _buildPostsGrid(),
-                          _buildReelsGrid(),
-                          ProfileReviewsSection(
-                            profileId: _profile!['id'] as String,
-                            isOwnProfile: _isOwnProfile,
-                          ),
+                        dividerColor: SparrowColors.border,
+                        indicatorColor: SparrowColors.primary,
+                        indicatorWeight: 2,
+                        labelColor: SparrowColors.textPrimary,
+                        unselectedLabelColor: SparrowColors.textSecondary,
+                        tabs: [
+                          Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24)),
+                          Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
+                          const Tab(icon: Icon(Icons.star_outline_rounded)),
                         ],
                       ),
+                    ),
+                  ),
                     ],
+                    body: TabBarView(
+                      controller: _tabController,
+                      children: [
+                        _buildPostsGrid(),
+                        _buildReelsGrid(),
+                        ProfileReviewsSection(
+                          profileId: _profile!['id'] as String,
+                          isOwnProfile: _isOwnProfile,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
     );
   }
 
   Widget _buildProfileHeader() {
-    return Container(
+    final username = _profile?['username']?.toString() ?? '';
+    final avatarUrl = _profile?['avatar_url']?.toString();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
+    final initial = username.isEmpty ? '?' : username[0].toUpperCase();
+
+    return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Row(
         children: [
           CircleAvatar(
             radius: SparrowConstants.avatarSizeLarge / 2,
             backgroundColor: SparrowColors.surfaceVariant,
-            backgroundImage: _profile?['avatar_url'] != null
-                ? CachedNetworkImageProvider(_profile!['avatar_url'])
-                : null,
-            child: _profile?['avatar_url'] == null
-                ? Text(
-                    _profile?['username']?[0]?.toUpperCase() ?? '?',
+            backgroundImage: hasAvatar ? CachedNetworkImageProvider(avatarUrl) : null,
+            child: hasAvatar
+                ? null
+                : Text(
+                    initial,
                     style: const TextStyle(
                       color: SparrowColors.textPrimary,
                       fontWeight: FontWeight.w600,
                       fontSize: 32,
                     ),
-                  )
-                : null,
+                  ),
           ),
+          const SizedBox(width: 16),
+          Expanded(child: _buildStats()),
         ],
       ),
     );
   }
 
   Widget _buildStats() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          _StatItem(
-            count: _postsCount,
-            label: 'Posts',
-            onTap: () => _tabController.animateTo(0),
-          ),
-          _StatItem(
-            count: _followersCount,
-            label: 'Followers',
-            onTap: () {
-              final id = _profile?['id'] as String?;
-              if (id != null) {
-                FollowersListSheet.show(context, profileId: id, isFollowers: true);
-              }
-            },
-          ),
-          _StatItem(
-            count: _followingCount,
-            label: 'Following',
-            onTap: () {
-              final id = _profile?['id'] as String?;
-              if (id != null) {
-                FollowersListSheet.show(context, profileId: id, isFollowers: false);
-              }
-            },
-          ),
-        ],
-      ),
+    return Row(
+      children: [
+        _StatItem(
+          count: _postsCount,
+          label: 'Posts',
+          onTap: () => _tabController.animateTo(0),
+        ),
+        _StatItem(
+          count: _followersCount,
+          label: 'Followers',
+          onTap: () {
+            final id = _profile?['id'] as String?;
+            if (id != null) {
+              FollowersListSheet.show(context, profileId: id, isFollowers: true);
+            }
+          },
+        ),
+        _StatItem(
+          count: _followingCount,
+          label: 'Following',
+          onTap: () {
+            final id = _profile?['id'] as String?;
+            if (id != null) {
+              FollowersListSheet.show(context, profileId: id, isFollowers: false);
+            }
+          },
+        ),
+      ],
     );
   }
 
@@ -427,7 +413,25 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                 child: const Text('Edit Profile'),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: () => SparrowBottomNav.showCreateOptions(context),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusFull),
+                  ),
+                ),
+                icon: SvgPicture.asset(
+                  'assets/icons/plus.svg',
+                  width: 18,
+                  height: 18,
+                ),
+                label: const Text('Create'),
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton(
                 onPressed: () => context.go(SparrowConstants.routeSettings),
@@ -520,8 +524,6 @@ class _UserProfileScreenState extends State<UserProfileScreen>
         mainAxisSpacing: 2,
         childAspectRatio: 1,
       ),
-      physics: const NeverScrollableScrollPhysics(),
-      shrinkWrap: true,
       itemCount: _chirps.length,
       itemBuilder: (context, index) => _buildGridItem(_chirps[index]),
     );
@@ -537,8 +539,6 @@ class _UserProfileScreenState extends State<UserProfileScreen>
           mainAxisSpacing: 2,
           childAspectRatio: 1,
         ),
-        physics: const NeverScrollableScrollPhysics(),
-        shrinkWrap: true,
         itemCount: _reels.length,
         itemBuilder: (context, index) => _buildReelGridItem(_reels[index]),
       );
@@ -570,11 +570,11 @@ class _UserProfileScreenState extends State<UserProfileScreen>
     if (thumb == null || thumb.isEmpty) return const SizedBox.shrink();
 
     return GestureDetector(
-      onTap: () => context.go('${SparrowConstants.routeReels}/reel/${reel['id']}'),
+      onTap: () => context.push('${SparrowConstants.routeReels}/reel/${reel['id']}'),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: thumb,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
@@ -630,11 +630,11 @@ class _UserProfileScreenState extends State<UserProfileScreen>
     )['type'] == 'video';
 
     return GestureDetector(
-      onTap: () => context.go('${SparrowConstants.routeFeed}/chirp/${chirp['id']}'),
+      onTap: () => context.push('${SparrowConstants.routeFeed}/chirp/${chirp['id']}'),
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
+          SparrowMediaImage(
             imageUrl: mediaUrl,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
@@ -843,10 +843,14 @@ class _UserProfileScreenState extends State<UserProfileScreen>
               title: const Text('Report'),
               onTap: () {
                 Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Thanks — our team reviews reports'),
-                    behavior: SnackBarBehavior.floating,
+                final profileId = _profile?['id'] as String?;
+                if (profileId == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ReportScreen(
+                      targetType: 'profile',
+                      targetId: profileId,
+                    ),
                   ),
                 );
               },
@@ -877,7 +881,7 @@ class _StatItem extends StatelessWidget {
         child: Column(
           children: [
             Text(
-              _formatCount(count),
+              formatSocialCount(count),
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -895,14 +899,7 @@ class _StatItem extends StatelessWidget {
     );
   }
 
-  String _formatCount(int count) {
-    if (count >= 1000000) {
-      return '${(count / 1000000).toStringAsFixed(1)}M';
-    } else if (count >= 1000) {
-      return '${(count / 1000).toStringAsFixed(1)}K';
-    }
-    return count.toString();
-  }
+
 }
 
 class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {

@@ -6,60 +6,318 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apply_migrations:
+        description: 'After a successful dry run, apply pending migrations to the configured Sparrow project'
+        required: true
+        default: false
+        type: boolean
+      dispose_auth_account:
+        description: 'Dispose only the single reviewed Auth account after backup; skips migrations and APK build'
+        required: true
+        default: false
+        type: boolean
+      publish_debug_prerelease:
+        description: 'Publish a public prerelease with a direct sparrow-debug.apk download after all checks pass'
+        required: true
+        default: false
+        type: boolean
+      run_supabase_review:
+        description: 'Run the separate migration review before a manual build; disable only for quick debug with apply_migrations=false'
+        required: true
+        default: true
+        type: boolean
+
+defaults:
+  run:
+    shell: bash
 
 permissions:
   contents: read
 
+concurrency:
+  group: sparrow-android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  supabase:
+    name: Review or apply Supabase migrations
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (inputs.run_supabase_review == true || inputs.run_supabase_review == 'true' || inputs.apply_migrations == true || inputs.apply_migrations == 'true') }}
+    uses: ./.github/workflows/supabase-deploy.yml
+    with:
+      apply_migrations: ${{ inputs.apply_migrations == true || inputs.apply_migrations == 'true' }}
+    secrets:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+
+  dispose_auth:
+    name: Dispose one reviewed Supabase Auth account
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.dispose_auth_account == true || inputs.dispose_auth_account == 'true') }}
+    uses: ./.github/workflows/supabase-auth-disposal.yml
+    with:
+      confirm_dispose: ${{ inputs.dispose_auth_account == true || inputs.dispose_auth_account == 'true' }}
+    secrets:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_ID: ${{ secrets.SUPABASE_ID }}
+
   build:
-    name: Build Android APK
+    name: Build debug APK
+    needs: [supabase, dispose_auth]
+    if: ${{ !cancelled() && inputs.dispose_auth_account != true && inputs.dispose_auth_account != 'true' && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    outputs:
+      debug_artifact_id: ${{ steps.debug_artifact.outputs['artifact-id'] }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          flutter-version: '3.24.4'
-          channel: 'stable'
+          persist-credentials: false
+
+      - name: Setup Flutter 3.50.3
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
           cache: true
 
-      - name: Setup Java
-        uses: actions/setup-java@v5
+      - name: Setup Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
-          cache: 'gradle'
+          cache: gradle
 
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Verify Supabase configuration
+      - name: Verify public Supabase build configuration
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY secrets must be configured."
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import time
+          from urllib.parse import urlsplit
+
+          def fail(message):
+              print(f'::error::{message}')
+              raise SystemExit(1)
+
+          url = os.environ.get('SUPABASE_URL', '').strip()
+          key = os.environ.get('SUPABASE_ANON_KEY', '').strip()
+          if not url or not key:
+              fail('SUPABASE_URL and SUPABASE_ANON_KEY Actions secrets must be configured.')
+          parsed = urlsplit(url)
+          if (
+              parsed.scheme != 'https'
+              or not re.fullmatch(r'[a-z]{20}\.supabase\.co', parsed.hostname or '')
+              or parsed.path not in ('', '/')
+              or parsed.query
+              or parsed.fragment
+              or parsed.username
+              or parsed.password
+              or parsed.port is not None
+          ):
+              fail('SUPABASE_URL must be https://<20-letter-project-ref>.supabase.co.')
+          if key in ('your-anon-key-here', 'your-publishable-key-here') or len(key) < 20:
+              fail('SUPABASE_ANON_KEY is empty or a placeholder.')
+
+          parts = key.split('.')
+          if len(parts) == 3:
+              try:
+                  payload = parts[1] + '=' * (-len(parts[1]) % 4)
+                  claims = json.loads(base64.urlsafe_b64decode(payload))
+              except Exception:
+                  fail('SUPABASE_ANON_KEY is not a valid anon JWT or publishable key.')
+              if not isinstance(claims, dict) or claims.get('role') != 'anon':
+                  fail('Refusing to embed a privileged or unrecognized Supabase JWT in the APK.')
+              expiry = claims.get('exp')
+              if expiry is not None:
+                  try:
+                      expired = float(expiry) <= time.time()
+                  except (TypeError, ValueError):
+                      fail('SUPABASE_ANON_KEY has an invalid JWT expiry claim.')
+                  if expired:
+                      fail('SUPABASE_ANON_KEY is expired; replace it with the current public anon/publishable key.')
+              url_ref = (parsed.hostname or '').split('.')[0]
+              if claims.get('ref') not in (None, url_ref):
+                  fail('SUPABASE_URL and SUPABASE_ANON_KEY belong to different projects.')
+          elif not key.startswith('sb_publishable_'):
+              fail('Use a legacy anon JWT or an sb_publishable_ key; privileged key formats are forbidden.')
+          print('Public Supabase build configuration passed; values are hidden.')
+          PY
+
+      - name: Verify public Supabase connection
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -o pipefail
+          bash ops/ci/supabase-public-smoke.sh 2>&1 | tee supabase-smoke.log
+
+      - name: Install dependencies and verify the committed lockfile
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee pubspec-lock.diff
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph."
             exit 1
           fi
 
-      - name: Build APK (release)
+      - name: Analyze Dart sources
+        run: |
+          set -o pipefail
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee analyze.log
+
+      - name: Run Flutter tests with the debug APK public configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          flutter build apk --release \
-            --dart-define="SUPABASE_URL=$SUPABASE_URL" \
-            --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          set -o pipefail
+          # Fork pull requests do not receive Actions secrets. Use the same
+          # public placeholders as local source-only tests; APK creation and
+          # connection checks are skipped for those runs.
+          test_url="${SUPABASE_URL:-https://your-project.supabase.co}"
+          test_key="${SUPABASE_ANON_KEY:-your-anon-key-here}"
+          flutter test --no-pub \
+            --dart-define="SUPABASE_URL=$test_url" \
+            --dart-define="SUPABASE_ANON_KEY=$test_key" \
+            2>&1 | tee test.log
 
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v4
-        if: always()
+      - name: Setup Node.js 22 for PostgreSQL policy tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          name: sparrow-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: supabase/tests/package-lock.json
+
+      - name: Test Supabase RLS, feed, and conversation APIs
+        run: |
+          set -euo pipefail
+          npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
+          npm test --prefix supabase/tests
+
+      - name: Build debug APK
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          flutter build apk --debug --no-pub \
+            --dart-define="SUPABASE_URL=$SUPABASE_URL" \
+            --dart-define="SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY" \
+            2>&1 | tee build.log
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          mkdir -p artifacts
+          cp build/app/outputs/flutter-apk/app-debug.apk artifacts/sparrow-debug.apk
+          (cd artifacts && sha256sum sparrow-debug.apk > SHA256SUMS)
+
+      - name: Upload debug APK artifact
+        id: debug_artifact
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sparrow-debug-apk
+          path: artifacts/
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Upload failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sparrow-build-diagnostics
+          path: |
+            supabase-smoke.log
+            pubspec-lock.diff
+            analyze.log
+            test.log
+            build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Summarize debug APK result
+        if: ${{ success() }}
+        env:
+          DATABASE_MODE: ${{ needs.supabase.outputs.mode }}
+        run: |
+          mode="${DATABASE_MODE:-not-run-automatic-build}"
+          {
+            echo '## Sparrow Android debug APK'
+            echo '- Download the **`sparrow-debug-apk`** artifact with **`sparrow-debug.apk`** and `SHA256SUMS` when this run produced it.'
+            echo '- When `publish_debug_prerelease` is enabled, **Publish direct debug APK** creates a public prerelease with a direct APK link and no ZIP extraction after all checks pass.'
+            echo '- Verify the APK with the included `SHA256SUMS` artifact file when needed.'
+            echo "- Supabase migration mode: **$mode**."
+            printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
+            echo '- Fork pull requests run source checks without repository secrets and do not produce an APK or release.'
+            echo '- This is an Android **debug** build signed with the default debug key; it is not a Play Store release.'
+            echo '- Only the public Supabase URL and anon/publishable key were embedded. Privileged secrets were not sent to the Flutter build.'
+            echo '- Device navigation, playback, Auth configuration, RLS, and media privacy still require on-device testing.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish_debug:
+    name: Publish direct debug APK
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.publish_debug_prerelease == true || inputs.publish_debug_prerelease == 'true') && needs.build.result == 'success' }}
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download and verify the debug APK artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_ID: ${{ needs.build.outputs.debug_artifact_id }}
+        run: |
+          set -euo pipefail
+          test -n "$ARTIFACT_ID"
+          mkdir -p artifacts
+          gh api \
+            -H 'Accept: application/vnd.github+json' \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            > debug-artifact.zip
+          unzip -q debug-artifact.zip -d artifacts
+          test -s artifacts/sparrow-debug.apk
+          (cd artifacts && sha256sum -c SHA256SUMS)
+
+      - name: Publish public debug prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          apk="artifacts/sparrow-debug.apk"
+          short_sha="${GITHUB_SHA:0:12}"
+          tag="debug-${short_sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Debug release $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$tag" "$apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Sparrow Debug ${short_sha}" \
+            --prerelease \
+            --generate-notes
+          release_url="https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"
+          apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/sparrow-debug.apk"
+          {
+            echo '## Direct Sparrow Android debug APK'
+            echo "- [Download **sparrow-debug.apk** directly]($apk_url) — no ZIP extraction needed."
+            echo "- [Open the public debug prerelease]($release_url)."
+            echo '- This is a debug build signed with the default Android debug key, not a Play Store release.'
+            printf -- '- Commit: `%s`.\n' "$GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $release_url"
+          echo "Direct APK: $apk_url"

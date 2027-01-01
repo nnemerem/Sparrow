@@ -189,8 +189,6 @@ class _ProfileReviewsSectionState extends State<ProfileReviewsSection> {
                 ),
               )
             : ListView(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
             children: [
               Row(

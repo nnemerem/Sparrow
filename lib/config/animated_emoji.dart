@@ -16,7 +16,7 @@ class AnimatedEmojiRegistry {
   static const cdnBaseUrl = String.fromEnvironment(
     'MICROSOFT_EMOJI_CDN_BASE_URL',
   );
-  static const _source = cdnBaseUrl.isEmpty
+  static final _source = cdnBaseUrl.isEmpty
       ? AnimatedEmojiSource.local
       : AnimatedEmojiSource.cdn;
 

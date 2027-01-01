@@ -2,8 +2,8 @@ import 'package:sparrow/config/constants.dart';
 
 /// Converts Sparrow custom-scheme links into in-app GoRouter paths.
 ///
-/// Supported links are intentionally limited to public destinations. Private
-/// or action-only routes are not exposed through share links.
+/// Supported links are limited to explicit destinations. Normal router auth
+/// guards still run after normalization, including for the Create destination.
 String? normalizeSparrowDeepLink(Uri uri) {
   if (uri.scheme != 'sparrow') return null;
 

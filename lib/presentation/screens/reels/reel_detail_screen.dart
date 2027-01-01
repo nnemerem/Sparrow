@@ -10,7 +10,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/config/router.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/services/reel_playback_controller.dart';
 import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/presentation/components/share_sheet.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
@@ -22,6 +24,7 @@ import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
+import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 
 class ReelDetailScreen extends StatefulWidget {
   final String reelId;
@@ -32,7 +35,8 @@ class ReelDetailScreen extends StatefulWidget {
   State<ReelDetailScreen> createState() => _ReelDetailScreenState();
 }
 
-class _ReelDetailScreenState extends State<ReelDetailScreen> {
+class _ReelDetailScreenState extends State<ReelDetailScreen>
+    with RouteAware, WidgetsBindingObserver {
   Map<String, dynamic>? _reel;
   List<Map<String, dynamic>> _topLevelComments = [];
   Map<String, List<Map<String, dynamic>>> _repliesByParent = {};
@@ -57,14 +61,19 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   List<Map<String, dynamic>> _commentTypers = [];
   String? _replyingTo;
   final Map<String, TextEditingController> _replyControllers = {};
-  late VideoPlayerController _controller;
-  bool _isInitialized = false;
-  bool _isPlaying = true;
-  double _playbackSpeed = 1;
+  late final ReelPlaybackController _playback;
+  bool _isRouteActive = true;
+  bool _isAppActive = true;
 
   @override
   void initState() {
     super.initState();
+    _playback = ReelPlaybackController(onStateChanged: _handlePlaybackState);
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _isAppActive = lifecycleState == null ||
+        lifecycleState == AppLifecycleState.resumed;
+    _playback.setAppActive(_isAppActive);
     _commentSortMode = AppPreferencesService().commentSortMode;
     _loadReel();
     _loadComments();
@@ -72,6 +81,43 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     _loadReposts();
     _loadCommentReactions();
     _subscribeToCommentTyping();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    routeObserver.subscribe(this, ModalRoute.of(context)!);
+  }
+
+  @override
+  void didPushNext() {
+    super.didPushNext();
+    _setRouteActive(false);
+  }
+
+  @override
+  void didPopNext() {
+    super.didPopNext();
+    _setRouteActive(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final isActive = state == AppLifecycleState.resumed;
+    if (_isAppActive == isActive) return;
+    _isAppActive = isActive;
+    _playback.setAppActive(isActive);
+  }
+
+  void _setRouteActive(bool isActive) {
+    if (!mounted || _isRouteActive == isActive) return;
+    _isRouteActive = isActive;
+    _playback.setRouteActive(isActive);
+  }
+
+  void _handlePlaybackState() {
+    if (mounted) setState(() {});
   }
 
   void _subscribeToCommentTyping() {
@@ -197,6 +243,8 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
 
   @override
   void dispose() {
+    routeObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
     _commentTypingTimer?.cancel();
     _commentTypingSubscription?.cancel();
     _stopCommentTyping();
@@ -204,8 +252,33 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     _commentController.dispose();
     _commentSearchController.dispose();
     for (final c in _replyControllers.values) c.dispose();
-    _controller.dispose();
+    unawaited(_playback.dispose());
     super.dispose();
+  }
+
+  void _exitReelDetail() {
+    if (!mounted) return;
+    if (Navigator.of(context).canPop()) {
+      context.pop();
+    } else {
+      context.go(SparrowConstants.routeReels);
+    }
+  }
+
+  Future<void> _openReport() async {
+    // Report uses the root navigator. Keep an explicit gate as well as
+    // RouteAware so this flow cannot leave the Reel playing underneath it.
+    _setRouteActive(false);
+    if (!mounted) return;
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ReportScreen(
+          targetType: 'reel',
+          targetId: widget.reelId,
+        ),
+      ),
+    );
+    if (mounted) _setRouteActive(true);
   }
 
   Future<void> _loadReel() async {
@@ -235,7 +308,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           _isLoading = false;
         });
         _loadSavedState();
-        _initializeVideo();
+        unawaited(_initializeVideo());
       }
     } catch (e) {
       if (mounted) {
@@ -263,21 +336,13 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     }
   }
 
-  void _initializeVideo() {
-    final videoUrl = _reel?['video_url'] as String?;
-    if (videoUrl == null) return;
-
-    _controller = VideoPlayerController.networkUrl(Uri.parse(videoUrl))
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() {
-            _isInitialized = true;
-            _controller.setLooping(true);
-            _controller.play();
-            _isPlaying = true;
-          });
-        }
-      });
+  Future<void> _initializeVideo() {
+    final audioAssetId = _reel?['audio_asset_id'];
+    return _playback.load(
+      reelId: widget.reelId,
+      videoUrl: _reel?['video_url'] as String?,
+      audioAssetId: audioAssetId is String ? audioAssetId : null,
+    );
   }
 
   Future<void> _loadComments() async {
@@ -533,7 +598,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
 
   /// Open the complete Microsoft emoji catalog for a comment reaction.
   Future<void> _showEmojiPicker(String commentId) async {
-    final selected = await showAnimatedEmojiPicker(context);
+    final selected = await _playback.runOverlay(
+      () => showAnimatedEmojiPicker(context),
+    );
     if (selected != null && mounted) {
       await _toggleCommentReaction(commentId, selected);
     }
@@ -583,24 +650,12 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     }
   }
 
-  void _togglePlayPause() {
-    if (!_isInitialized) return;
-
-    setState(() {
-      if (_isPlaying) {
-        _controller.pause();
-        _isPlaying = false;
-      } else {
-        _controller.play();
-        _isPlaying = true;
-      }
-    });
-  }
+  void _togglePlayPause() => _playback.togglePlayPause();
 
   void _cyclePlaybackSpeed() {
-    final nextSpeed = nextReelPlaybackSpeed(_playbackSpeed);
-    setState(() => _playbackSpeed = nextSpeed);
-    if (_isInitialized) _controller.setPlaybackSpeed(nextSpeed);
+    _playback.setPlaybackSpeed(
+      nextReelPlaybackSpeed(_playback.playbackSpeed),
+    );
   }
 
   Future<void> _addComment({String? parentId}) async {
@@ -731,7 +786,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
             'user_id': userId,
             'reel_id': widget.reelId,
             'created_at': DateTime.now().toIso8601String(),
-          });
+          }, onConflict: 'user_id,reel_id');
         }
         if (mounted) {
           setState(() => _isSaved = !_isSaved);
@@ -758,13 +813,31 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
 
   void _onShare() {
     AuthGuard.run(context, onAuthenticated: () {
-      ShareSheet.show(
-        context,
-        link: 'sparrow://reel/${widget.reelId}',
-        caption: _reel?['caption'] as String?,
-        shareText: 'Check out this reel',
-      );
+      unawaited(_playback.runOverlay<void>(
+        () => ShareSheet.show(
+          context,
+          link: 'sparrow://reel/${widget.reelId}',
+          caption: _reel?['caption'] as String?,
+          shareText: 'Check out this reel',
+        ),
+      ));
     }, actionName: 'share');
+  }
+
+  Future<void> _showMusicDetails(String title, String? artist) async {
+    await _playback.runOverlay(
+      () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: SparrowColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
+          ),
+          title: const Text('Music'),
+          content: Text('$title${artist != null ? ' — $artist' : ''}'),
+        ),
+      ),
+    );
   }
 
   int _getFluttersCount() =>
@@ -814,6 +887,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     final fluttersCount = _getFluttersCount();
     final commentsCount = _getCommentsCount();
     final isLiked = _getIsLiked();
+    final videoController = _playback.videoController;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -824,17 +898,19 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           fit: StackFit.expand,
           children: [
             // Video player
-            if (_isInitialized)
+            if (videoController != null && _playback.isInitialized)
               Center(
                 child: AspectRatio(
-                  aspectRatio: _controller.value.aspectRatio,
+                  aspectRatio: _playback.aspectRatio,
                   child: Semantics(
                     label: accessibleLabel,
                     image: true,
-                    child: VideoPlayer(_controller),
+                    child: VideoPlayer(videoController),
                   ),
                 ),
               )
+            else if (_playback.hasVideoError)
+              const Center(child: Icon(Icons.videocam_off_outlined, color: Colors.white70, size: 42))
             else
               Center(child: CircularProgressIndicator(color: SparrowColors.primary)),
 
@@ -844,7 +920,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
               child: SafeArea(
                 child: Semantics(
                   button: true,
-                  label: '${_playbackSpeed}x playback speed. Tap to change speed.',
+                  label: '${_playback.playbackSpeed}x playback speed. Tap to change speed.',
                   child: Material(
                     color: Colors.black.withValues(alpha: 0.65),
                     borderRadius: BorderRadius.circular(20),
@@ -854,7 +930,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         child: Text(
-                          '${_playbackSpeed}×',
+                          '${_playback.playbackSpeed}×',
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -863,6 +939,21 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                 ),
               ),
             ),
+
+            if (_playback.hasAudioError)
+              Positioned(
+                top: 56,
+                left: 16,
+                child: SafeArea(
+                  child: Tooltip(
+                    message: 'Attached sound unavailable. Playing original video audio.',
+                    child: Semantics(
+                      label: 'Attached sound unavailable. Playing original video audio.',
+                      child: Icon(Icons.music_off_outlined, color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ),
 
             // Gradient overlay at bottom
             Positioned(
@@ -885,7 +976,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
             ),
 
             // Play/pause indicator
-            if (!_isInitialized || !_isPlaying)
+            if (!_playback.isInitialized || !_playback.isPlaying)
               Center(
                 child: Container(
                   width: 80,
@@ -895,7 +986,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: SvgPicture.asset(
-                    _isPlaying ? 'assets/icons/pause.svg' : 'assets/icons/play.svg',
+                    _playback.isPlaying
+                        ? 'assets/icons/pause.svg'
+                        : 'assets/icons/play.svg',
                     width: 40,
                     height: 40,
                     colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
@@ -921,7 +1014,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                           height: 26,
                           colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
                         ),
-                        onPressed: () => context.pop(),
+                        onPressed: _exitReelDetail,
                       ),
                       IconButton(
                         icon: SvgPicture.asset(
@@ -1002,6 +1095,9 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                     _MusicButton(
                       musicTitle: musicTitle,
                       musicArtist: musicArtist,
+                      onTap: () => unawaited(
+                        _showMusicDetails(musicTitle, musicArtist),
+                      ),
                     ),
                 ],
               ),
@@ -1019,7 +1115,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                   GestureDetector(
                     onTap: () {
                       if (profile?['username'] != null) {
-                        context.go('/user/${profile!['username']}');
+                        context.push('/user/${profile!['username']}');
                       }
                     },
                     child: Row(
@@ -1042,40 +1138,42 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                               : null,
                         ),
                         const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              profile?['display_name'] ?? profile?['username'] ?? 'Unknown',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                profile?['display_name'] ?? profile?['username'] ?? 'Unknown',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
-                            if (musicTitle != null)
-                              Row(
-                                children: [
-                                  SvgPicture.asset(
-                                    'assets/icons/music.svg',
-                                    width: 12,
-                                    height: 12,
-                                    colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(alpha: 0.8),
-                                        fontSize: 12,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
+                              if (musicTitle != null)
+                                Row(
+                                  children: [
+                                    SvgPicture.asset(
+                                      'assets/icons/music.svg',
+                                      width: 12,
+                                      height: 12,
+                                      colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
                                     ),
-                                  ),
-                                ],
-                              ),
-                          ],
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.8),
+                                          fontSize: 12,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -1115,61 +1213,58 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
     return currentUserId != null && _reel?['user_id'] == currentUserId;
   }
 
-  void _showReelOptions() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        constraints: const BoxConstraints(maxHeight: 400),
-        decoration: BoxDecoration(
-          color: SparrowColors.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+  Future<void> _showReelOptions() async {
+    await _playback.runOverlay(
+      () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (context) => Container(
+          constraints: const BoxConstraints(maxHeight: 400),
+          decoration: BoxDecoration(
+            color: SparrowColors.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
-                title: const Text('Report'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Thanks — our team reviews reports'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
-                title: const Text('Add to collection'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  _showAddToCollectionDialog(itemType: 'reel');
-                },
-              ),
-              if (_isOwner)
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 ListTile(
-                  leading: SvgPicture.asset(
-                    'assets/icons/delete.svg',
-                    width: 24,
-                    height: 24,
-                    colorFilter: ColorFilter.mode(SparrowColors.error, BlendMode.srcIn),
-                  ),
-                  title: Text(
-                    'Delete reel',
-                    style: TextStyle(color: SparrowColors.error),
-                  ),
+                  leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                  title: const Text('Report'),
                   onTap: () {
                     Navigator.of(context).pop();
-                    _confirmDeleteReel();
+                    _openReport();
                   },
                 ),
-            ],
+                ListTile(
+                  leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
+                  title: const Text('Add to collection'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    unawaited(_showAddToCollectionDialog(itemType: 'reel'));
+                  },
+                ),
+                if (_isOwner)
+                  ListTile(
+                    leading: SvgPicture.asset(
+                      'assets/icons/delete.svg',
+                      width: 24,
+                      height: 24,
+                      colorFilter: ColorFilter.mode(SparrowColors.error, BlendMode.srcIn),
+                    ),
+                    title: Text(
+                      'Delete reel',
+                      style: TextStyle(color: SparrowColors.error),
+                    ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(_confirmDeleteReel());
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1180,192 +1275,202 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
   // Add to collection
   // ---------------------------------------------------------------------------
 
-  void _showAddToCollectionDialog({required String itemType}) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: SparrowColors.surface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+  Future<void> _showAddToCollectionDialog({required String itemType}) async {
+    await _playback.runOverlay(
+      () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (context) => Container(
+          decoration: BoxDecoration(
+            color: SparrowColors.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(
-                color: SparrowColors.divider,
-                borderRadius: BorderRadius.circular(2),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: SparrowColors.divider,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-            const Text(
-              'Save to collection',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: SparrowColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_collections.isEmpty) ...[
               const Text(
-                'No collections yet. Create one from your profile.',
+                'Save to collection',
                 style: TextStyle(
-                  fontSize: 14,
-                  color: SparrowColors.textTertiary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: SparrowColors.textPrimary,
                 ),
               ),
               const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(
-                  Icons.add,
-                  color: SparrowColors.primary,
-                  size: 20,
+              if (_collections.isEmpty) ...[
+                const Text(
+                  'No collections yet. Create one from your profile.',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: SparrowColors.textTertiary,
+                  ),
                 ),
-                title: const Text('New Collection'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showCreateCollectionDialog();
-                },
-              ),
-            ] else ...[
-              ..._collections.map((collection) {
-                return ListTile(
+                const SizedBox(height: 16),
+                ListTile(
                   leading: const Icon(
-                    Icons.bookmark,
-                    color: SparrowColors.textSecondary,
-                    size: 22,
+                    Icons.add,
+                    color: SparrowColors.primary,
+                    size: 20,
                   ),
-                  title: Text(
-                    collection['name'] ?? 'Collection',
-                    style: TextStyle(
-                      color: SparrowColors.textPrimary,
-                      fontSize: 15,
-                    ),
-                  ),
-                  onTap: () async {
+                  title: const Text('New Collection'),
+                  onTap: () {
                     Navigator.pop(context);
-                    await SupabaseService().addToCollection(
-                      collectionId: collection['id'] as String,
-                      chirpId: itemType == 'chirp' ? widget.reelId : null,
-                      reelId: itemType == 'reel' ? widget.reelId : null,
-                    );
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Saved to collection'),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    }
+                    unawaited(_showCreateCollectionDialog());
                   },
-                );
-              }).toList(),
-              const Divider(color: SparrowColors.divider),
-              ListTile(
-                leading: const Icon(
-                  Icons.add,
-                  color: SparrowColors.primary,
-                  size: 20,
                 ),
-                title: const Text('New Collection'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showCreateCollectionDialog();
-                },
-              ),
+              ] else ...[
+                ..._collections.map((collection) {
+                  return ListTile(
+                    leading: const Icon(
+                      Icons.bookmark,
+                      color: SparrowColors.textSecondary,
+                      size: 22,
+                    ),
+                    title: Text(
+                      collection['name'] ?? 'Collection',
+                      style: TextStyle(
+                        color: SparrowColors.textPrimary,
+                        fontSize: 15,
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      await SupabaseService().addToCollection(
+                        collectionId: collection['id'] as String,
+                        chirpId: itemType == 'chirp' ? widget.reelId : null,
+                        reelId: itemType == 'reel' ? widget.reelId : null,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Saved to collection'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  );
+                }).toList(),
+                const Divider(color: SparrowColors.divider),
+                ListTile(
+                  leading: const Icon(
+                    Icons.add,
+                    color: SparrowColors.primary,
+                    size: 20,
+                  ),
+                  title: const Text('New Collection'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    unawaited(_showCreateCollectionDialog());
+                  },
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 
   // Show a create-collection dialog (reused from profile screen pattern)
-  void _showCreateCollectionDialog() {
+  Future<void> _showCreateCollectionDialog() async {
     final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: SparrowColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-        ),
-        title: const Text('New Collection'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: const TextStyle(color: SparrowColors.textPrimary),
-          decoration: InputDecoration(
-            hintText: 'Collection name',
-            hintStyle: TextStyle(color: SparrowColors.textTertiary),
-            border: const UnderlineInputBorder(),
-            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+    try {
+      await _playback.runOverlay(
+        () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            backgroundColor: SparrowColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
+            ),
+            title: const Text('New Collection'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              style: const TextStyle(color: SparrowColors.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'Collection name',
+                hintStyle: TextStyle(color: SparrowColors.textTertiary),
+                border: const UnderlineInputBorder(),
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final name = controller.text.trim();
+                  if (name.isEmpty) return;
+                  Navigator.pop(context);
+                  final id = await SupabaseService().createCollection(name);
+                  if (id != null && mounted) {
+                    setState(() {
+                      _collections.insert(0, {
+                        'id': id,
+                        'name': name,
+                        'user_id': SupabaseService().currentUser?.id,
+                        'created_at': DateTime.now().toIso8601String(),
+                      });
+                    });
+                  }
+                },
+                child: const Text('Create'),
+              ),
+            ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isEmpty) return;
-              Navigator.pop(context);
-              final id = await SupabaseService().createCollection(name);
-              if (id != null && mounted) {
-                setState(() {
-                  _collections.insert(0, {
-                    'id': id,
-                    'name': name,
-                    'user_id': SupabaseService().currentUser?.id,
-                    'created_at': DateTime.now().toIso8601String(),
-                  });
-                });
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
-  void _confirmDeleteReel() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: SparrowColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-        ),
-        title: const Text('Delete reel?'),
-        content: const Text(
-          'This cannot be undone. Flutters and comments on the reel will be removed.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+  Future<void> _confirmDeleteReel() async {
+    await _playback.runOverlay(
+      () => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: SparrowColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
           ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _onDeleteReel();
-            },
-            child: Text(
-              'Delete',
-              style: TextStyle(color: SparrowColors.error),
+          title: const Text('Delete reel?'),
+          content: const Text(
+            'This cannot be undone. Flutters and comments on the reel will be removed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
             ),
-          ),
-        ],
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _onDeleteReel();
+              },
+              child: Text(
+                'Delete',
+                style: TextStyle(color: SparrowColors.error),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1385,7 +1490,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Reel deleted'), behavior: SnackBarBehavior.floating),
           );
-          context.pop();
+          _exitReelDetail();
         }
       } catch (e) {
         if (mounted) {
@@ -1584,7 +1689,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
               GestureDetector(
                 onTap: () {
                   if (profile?['username'] != null) {
-                    context.go('/user/${profile!['username']}');
+                    context.push('/user/${profile!['username']}');
                   }
                 },
                 child: CircleAvatar(
@@ -1611,7 +1716,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                         GestureDetector(
                           onTap: () {
                             if (profile?['username'] != null) {
-                              context.go('/user/${profile!['username']}');
+                              context.push('/user/${profile!['username']}');
                             }
                           },
                           child: Text(
@@ -1873,9 +1978,11 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
                       tooltip: 'Choose a Microsoft emoji',
                       icon: const Icon(Icons.emoji_emotions_outlined, color: Colors.white),
                       onPressed: () async {
-                        final inserted = await insertAnimatedEmojiIntoController(
-                          context,
-                          _commentController,
+                        final inserted = await _playback.runOverlay(
+                          () => insertAnimatedEmojiIntoController(
+                            context,
+                            _commentController,
+                          ),
                         );
                         if (inserted && mounted) {
                           setState(() {});
@@ -1925,12 +2032,12 @@ class _ReelDetailScreenState extends State<ReelDetailScreen> {
       final username = match.group(1)!;
       spans.add(TextSpan(
         text: match.group(0),
-        style: bodyStyle?.copyWith(
+        style: bodyStyle.copyWith(
           color: SparrowColors.primary,
           fontWeight: FontWeight.w600,
-        ) ?? const TextStyle(color: SparrowColors.primary, fontWeight: FontWeight.w600),
+        ),
         recognizer: TapGestureRecognizer()
-          ..onTap = () => context.go('/user/$username'),
+          ..onTap = () => context.push('/user/$username'),
       ));
       lastIndex = match.end;
     }
@@ -2080,28 +2187,18 @@ class _ActionButton extends StatelessWidget {
 class _MusicButton extends StatelessWidget {
   final String musicTitle;
   final String? musicArtist;
+  final VoidCallback onTap;
 
   const _MusicButton({
     required this.musicTitle,
+    required this.onTap,
     this.musicArtist,
   });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            backgroundColor: SparrowColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusLarge),
-            ),
-            title: const Text('Music'),
-            content: Text('$musicTitle${musicArtist != null ? ' — $musicArtist' : ''}'),
-          ),
-        );
-      },
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(

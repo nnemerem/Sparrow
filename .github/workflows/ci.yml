@@ -1,12 +1,16 @@
 name: CI
 
-# Analyze the app on every push. Failures publish a "CI diagnostics"
-# check-run with the tail of the error so the real reason is readable
-# from the API even with limited runner access.
+# Analyze and test with the same pinned SDK as the APK build. Failures publish
+# a readable check-run and retain the complete log as a downloadable artifact.
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
 
 permissions:
   contents: read
@@ -20,68 +24,101 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Flutter SDK (stable)
-        run: |
-          set -o pipefail
-          tee diag.txt <<< "Downloading Flutter SDK (resolving from releases_linux.json)..."
-          MANIFEST_URL="https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json"
-          MANIFEST_BASE="https://storage.googleapis.com/flutter_infra_release/releases"
-          JSON=$(curl -fsSL --connect-timeout 15 --retry 5 "$MANIFEST_URL" 2>&1) || { echo "MANIFEST DOWNLOAD FAILED" | tee diag.txt; cat diag.txt; exit 1; }
-          echo "$JSON" > /tmp/manifest.json
-          URL=$(echo "$JSON" | jq -r '[.releases[] | select(.channel == "stable") | select(.dart_sdk_arch == "x64" or (.dart_sdk_arch == null))][0].archive' 2>&1) || { echo "JQ PARSE FAILED" | tee -a diag.txt; exit 1; }
-          if [ -z "$URL" ] || [ "$URL" = "null" ]; then
-            echo "NO STABLE x64 ARCHIVE FOUND IN MANIFEST" | tee -a diag.txt
-            exit 1
-          fi
-          echo "Resolved stable archive: $URL" | tee -a diag.txt
-          FULL_URL="$MANIFEST_BASE/$URL"
-          curl --connect-timeout 15 --retry 5 -fSL "$FULL_URL" -o /tmp/flutter.tar.xz > diag.txt 2>&1 || true
-          cat diag.txt
-          if [ ! -s /tmp/flutter.tar.xz ]; then
-            echo "FLUTTER SDK DOWNLOAD FAILED" | tee -a diag.txt
-            exit 1
-          fi
-          sudo mkdir -p /opt/flutter
-          sudo tar -xJf /tmp/flutter.tar.xz -C /opt/flutter --strip-components=1 >> diag.txt 2>&1 || { echo "FLUTTER SDK EXTRACT FAILED" | tee -a diag.txt; exit 1; }
-          if [ ! -d /opt/flutter/bin ]; then
-            echo "FLUTTER SDK EXTRACT FAILED (no bin dir)" | tee -a diag.txt
-            exit 1
-          fi
-          sudo chown -R $USER /opt/flutter
-          echo "/opt/flutter/bin" >> $GITHUB_PATH
-          git config --global --add safe.directory /opt/flutter
-          /opt/flutter/bin/flutter --version 2>&1 | tee -a diag.txt
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          distribution: 'temurin'
+          persist-credentials: false
+
+      - name: Setup Flutter 3.50.3
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Setup Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Install dependencies
         run: |
-          set -o pipefail
-          flutter pub get 2>&1 | tee -a diag.txt
+          set -euo pipefail
+          flutter pub get 2>&1 | tee diag.txt
 
       - name: Analyze
         run: |
           set -o pipefail
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings 2>&1 | tee -a diag.txt
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee -a diag.txt
 
       - name: Test
         run: |
           set -o pipefail
-          flutter test 2>&1 | tee -a diag.txt
+          flutter test --no-pub 2>&1 | tee -a diag.txt
+
+      - name: Setup Node.js 22 for PostgreSQL policy tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            supabase/tests/package-lock.json
+            backend/audio-service/package-lock.json
+
+      - name: Test Supabase RLS, feed, and conversation APIs
+        run: |
+          set -euo pipefail
+          npm ci --prefix supabase/tests --ignore-scripts --no-audit --no-fund
+          npm test --prefix supabase/tests
+          python3 -m unittest discover -s ops/ci/tests -p 'test_*.py' -v
+
+      - name: Test private audio and Reel media service
+        run: |
+          set -euo pipefail
+          npm ci --prefix backend/audio-service --ignore-scripts --no-audit --no-fund 2>&1 | tee -a diag.txt
+          npm test --prefix backend/audio-service 2>&1 | tee -a diag.txt
+          npm run check --prefix backend/audio-service 2>&1 | tee -a diag.txt
+
+      - name: Install FFmpeg for real Reel media verification
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Verify real Reel FFmpeg trimming
+        run: |
+          set -euo pipefail
+          npm run test:media-smoke --prefix backend/audio-service 2>&1 | tee -a diag.txt
+
+      - name: Verify the committed lockfile after diagnostic analysis and tests
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- pubspec.lock; then
+            git diff -- pubspec.lock | tee -a diag.txt
+            echo "::error::pubspec.lock is stale. Commit the resolved dependency graph emitted by the diagnostic check run."
+            exit 1
+          fi
+
+      - name: Upload complete failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sparrow-ci-diagnostics
+          path: diag.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Publish diagnostics on failure
-        if: failure()
+        if: ${{ failure() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -s diag.txt ]; then echo "(see the failed step in the Actions log)" > diag.txt; fi
-          tail -n 100 diag.txt | cut -c1-400 > diag.final || true
-          cp diag.final diag.txt || true
-          jq -n --rawfile t diag.txt --arg sha "${{ github.sha }}" '{name:"CI diagnostics",head_sha:$sha,status:"completed",conclusion:"failure",output:{title:"CI diagnostics",summary:"Tail of the failed step.",text:$t}}' > diag.json
-          gh api -X POST "repos/${{ github.repository }}/check-runs" --input diag.json > /dev/null && echo "diagnostics recorded" || echo "diagnostics upload failed"
+          tail -c 60000 diag.txt > diag.final || true
+          jq -n --rawfile t diag.final --arg sha "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{name:"CI diagnostics",head_sha:$sha,details_url:$url,status:"completed",conclusion:"failure",output:{title:"CI diagnostics",summary:"Actual dependency, analysis, or test failure; download sparrow-ci-diagnostics for the complete log.",text:$t}}' > diag.json
+          gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input diag.json > /dev/null || echo "Diagnostics upload failed; inspect the Actions logs."
+          if ! git diff --quiet -- pubspec.lock; then
+            jq -n --rawfile t pubspec.lock --arg sha "$GITHUB_SHA" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '{name:"Resolved pubspec.lock diagnostic",head_sha:$sha,details_url:$url,status:"completed",conclusion:"neutral",output:{title:"Resolved dependency lockfile",summary:"Complete Flutter pub get resolution; copy the text between the markers into pubspec.lock, then rerun CI.",text:"-----BEGIN PUBSPEC.LOCK-----\n"+$t+"-----END PUBSPEC.LOCK-----"}}' > lockfile.json
+            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input lockfile.json > /dev/null || echo "Resolved lockfile diagnostic upload failed."
+          fi

@@ -101,7 +101,7 @@ class _RestrictedAccountsScreenState extends State<RestrictedAccountsScreen> {
                     return Material(
                       color: Colors.transparent,
                       child: InkWell(
-                        onTap: () => context.go('/user/$username'),
+                        onTap: () => context.push('/user/$username'),
                         borderRadius: BorderRadius.circular(SparrowConstants.borderRadiusMedium),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),

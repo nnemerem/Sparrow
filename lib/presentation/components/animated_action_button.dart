@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 class AnimatedActionButton extends StatefulWidget {
   final Widget icon;
   final VoidCallback onTap;
+  final String? semanticLabel;
 
   const AnimatedActionButton({
     super.key,
     required this.icon,
     required this.onTap,
+    this.semanticLabel,
   });
 
   @override
@@ -44,21 +46,25 @@ class _AnimatedActionButtonState extends State<AnimatedActionButton>
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: _handleTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-        alignment: Alignment.center,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final scale = 1.0 + 0.38 * math.sin(_controller.value * math.pi);
-            return Transform.scale(
-              scale: scale,
-              child: widget.icon,
-            );
-          },
+    return Semantics(
+      button: true,
+      label: widget.semanticLabel,
+      child: GestureDetector(
+        onTap: _handleTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          alignment: Alignment.center,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final scale = 1.0 + 0.38 * math.sin(_controller.value * math.pi);
+              return Transform.scale(
+                scale: scale,
+                child: widget.icon,
+              );
+            },
+          ),
         ),
       ),
     );
