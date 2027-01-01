@@ -143,7 +143,7 @@ void main() {
     // Everyone can leave, so the owner has a Leave group menu too.
     expect(find.byIcon(Icons.more_horiz), findsNWidgets(3));
 
-    await tester.tap(memberMenu('Ola Owner'));
+    await tester.tap(memberMenu('Ola Owner (you)'));
     await tester.pumpAndSettle();
     expect(find.text('Leave group'), findsOneWidget);
     expect(find.text('Make admin'), findsNothing);
