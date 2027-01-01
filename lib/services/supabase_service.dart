@@ -2588,6 +2588,53 @@ class SupabaseService {
     });
   }
 
+  /// Turn sharing of your activity status on or off for everyone else.
+  Future<void> setActivityVisibility(bool visible) async {
+    await client.rpc('set_sparrow_activity_visibility', params: {
+      'p_visible': visible,
+    });
+  }
+
+  /// Record that the signed-in user is active right now.
+  Future<void> touchActivity() async {
+    await client.rpc('touch_sparrow_activity');
+  }
+
+  /// Last-seen timestamps for [userIds], keyed by user id. Users who opted out
+  /// are absent, and your own row is always included.
+  Future<Map<String, String>> fetchActivity(List<String> userIds) async {
+    if (userIds.isEmpty) return {};
+    final response = await client.rpc('get_sparrow_activity', params: {
+      'p_user_ids': userIds,
+    });
+    final result = <String, String>{};
+    for (final row in response as List) {
+      if (row is! Map) continue;
+      final id = row['user_id'];
+      final lastSeen = row['last_seen'];
+      if (id is String && lastSeen is String) {
+        result[id] = lastSeen;
+      }
+    }
+    return result;
+  }
+
+  /// Whether the signed-in user shares their activity status. Null when there
+  /// is no stored row yet, which means the default (visible).
+  Future<bool?> fetchOwnActivityVisibility() async {
+    final currentUserId = currentUser?.id;
+    if (currentUserId == null) return null;
+    final response = await client.rpc('get_sparrow_activity', params: {
+      'p_user_ids': [currentUserId],
+    });
+    for (final row in response as List) {
+      if (row is Map && row['user_id'] == currentUserId) {
+        return row['show_activity'] == true;
+      }
+    }
+    return null;
+  }
+
   /// Copy a text message into other conversations the caller participates in.
   /// Returns how many conversations received a copy.
   Future<int> forwardMessage(

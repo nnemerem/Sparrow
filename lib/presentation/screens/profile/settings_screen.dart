@@ -18,6 +18,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoading = true;
   bool _isPrivate = false;
   bool _isLoadingPrivate = false;
+  bool _showActivity = true;
+  bool _isLoadingActivity = false;
   bool _isModerator = false;
 
   @override
@@ -25,6 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _loadProfile();
     _loadPrivateStatus();
+    _loadActivityStatus();
     _loadModeratorStatus();
   }
 
@@ -69,6 +72,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } catch (_) {
       if (mounted) setState(() => _isLoadingPrivate = false);
+    }
+  }
+
+  Future<void> _loadActivityStatus() async {
+    try {
+      final visible = await SupabaseService().fetchOwnActivityVisibility();
+      if (mounted && visible != null) setState(() => _showActivity = visible);
+    } catch (_) {
+      // Keep the default (visible) when the setting cannot be read.
+    }
+  }
+
+  Future<void> _toggleActivityStatus() async {
+    final next = !_showActivity;
+    setState(() => _isLoadingActivity = true);
+    try {
+      await SupabaseService().setActivityVisibility(next);
+      if (mounted) {
+        setState(() {
+          _showActivity = next;
+          _isLoadingActivity = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingActivity = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Failed to update activity status'),
+            backgroundColor: SparrowColors.error,
+          ),
+        );
+      }
     }
   }
 
@@ -124,6 +160,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: _isPrivate,
                   loading: _isLoadingPrivate,
                   onChanged: (_) => _togglePrivateAccount(),
+                ),
+                _SettingsSwitchTile(
+                  iconAsset: 'assets/icons/visibility.svg',
+                  title: 'Activity Status',
+                  subtitle: 'Let people see when you were last active',
+                  value: _showActivity,
+                  loading: _isLoadingActivity,
+                  onChanged: (_) => _toggleActivityStatus(),
                 ),
                 _SettingsTile(
                   iconAsset: 'assets/icons/flag.svg',

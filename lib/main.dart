@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/router.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/services/activity_service.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/core/services/audio_project_store.dart';
 import 'package:sparrow/core/services/connectivity_service.dart';
@@ -34,6 +35,14 @@ void main() async {
   if (initError != null) {
     runApp(SparrowConfigErrorApp(message: initError.toString()));
     return;
+  }
+
+  // Presence heartbeat: keeps "Active now" fresh while the app is in the
+  // foreground. Best-effort — a failure here must never block startup.
+  try {
+    ActivityService.instance.start();
+  } catch (_) {
+    // Ignore: activity status is a nicety, not a startup requirement.
   }
 
   runApp(const SparrowApp());

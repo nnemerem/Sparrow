@@ -19,6 +19,7 @@ import 'package:sparrow/presentation/components/group_info_sheet.dart';
 import 'package:sparrow/presentation/components/message_request_banner.dart';
 import 'package:sparrow/presentation/components/forward_message_sheet.dart';
 import 'package:sparrow/core/utils/message_forward.dart';
+import 'package:sparrow/core/utils/activity_status.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -60,6 +61,10 @@ class _ChatScreenState extends State<ChatScreen> {
   // Original author names for forwarded messages, keyed by profile id.
   final Map<String, String> _forwardedNames = {};
 
+  // Last-seen timestamp of the other participant, null when they hide it.
+  String? _otherLastSeen;
+  Timer? _activityTimer;
+
   // Reply target (null = not replying)
   Map<String, dynamic>? _replyTarget;
 
@@ -69,10 +74,16 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadConversation();
     _subscribeToMessages();
     _subscribeToTyping();
+    // Keep the presence subtitle honest as time passes ("Active now" becomes
+    // "Active 12m ago" without reopening the chat).
+    _activityTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _loadOtherActivity();
+    });
   }
 
   @override
   void dispose() {
+    _activityTimer?.cancel();
     _messagesSubscription?.cancel();
     _typingSubscription?.cancel();
     _typingStreamSubscription?.cancel();
@@ -139,6 +150,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .limit(50);
 
       _loadForwardedNames(List<Map<String, dynamic>>.from(msgResponse));
+      _loadOtherActivity();
 
       if (mounted) {
         setState(() {
@@ -418,6 +430,20 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       ),
     );
+  }
+
+  /// Refresh the other participant's activity label. The server omits users
+  /// who opted out, so a missing timestamp simply hides the subtitle.
+  Future<void> _loadOtherActivity() async {
+    final otherId = _otherParticipant?['id'] as String?;
+    if (otherId == null || otherId.isEmpty) return;
+    try {
+      final activity = await SupabaseService().fetchActivity([otherId]);
+      if (!mounted) return;
+      setState(() => _otherLastSeen = activity[otherId]);
+    } catch (_) {
+      // Presence is decoration; a failed read leaves the subtitle hidden.
+    }
   }
 
   /// Resolve display names for `forwarded_from_id` so bubbles can credit the
@@ -1442,6 +1468,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final other = _otherParticipant;
     if (other == null) return const Text('Chat');
+    final activityText = activityLabel(_otherLastSeen);
     return GestureDetector(
       onTap: () {
         final username = other['username'] as String?;
@@ -1470,13 +1497,29 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           const SizedBox(width: 10),
           Flexible(
-            child: Text(
-              other['display_name'] ?? other['username'] ?? 'Unknown',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  other['display_name'] ?? other['username'] ?? 'Unknown',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (activityText != null)
+                  Text(
+                    activityText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: SparrowColors.textTertiary,
+                      fontSize: 11,
+                    ),
+                  ),
+              ],
             ),
           ),
         ],
