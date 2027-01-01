@@ -12,6 +12,7 @@ import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/conversation_service.dart';
 import 'package:sparrow/core/utils/conversation_filter.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
+import 'package:sparrow/core/utils/message_requests.dart';
 
 class DmsListScreen extends StatefulWidget {
   const DmsListScreen({super.key});
@@ -51,6 +52,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
             *,
             participants:conversation_participants!inner (
               user_id,
+              request_status,
               profiles:user_id (id, username, display_name, avatar_url)
             ),
             last_message:messages!conversation_id (
@@ -149,8 +151,10 @@ class _DmsListScreenState extends State<DmsListScreen> {
         .where((entry) => entry.value > 0)
         .map((entry) => entry.key)
         .toSet();
+    final inbox = inboxConversations(_conversations, currentUserId);
+    final pending = pendingMessageRequests(_conversations, currentUserId);
     final visible = filterConversations(
-      _conversations,
+      inbox,
       currentUserId: currentUserId,
       query: _searchController.text,
       unreadOnly: _unreadOnly,
@@ -199,6 +203,33 @@ class _DmsListScreenState extends State<DmsListScreen> {
             ),
           ),
         ),
+        if (pending.isNotEmpty)
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: const Icon(
+              Icons.mark_chat_unread_outlined,
+              color: SparrowColors.primary,
+            ),
+            title: const Text(
+              'Message requests',
+              style: TextStyle(
+                color: SparrowColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              '${pending.length} pending',
+              style: const TextStyle(
+                color: SparrowColors.textTertiary,
+                fontSize: 12,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right,
+              color: SparrowColors.textTertiary,
+            ),
+            onTap: () => _showMessageRequestsSheet(pending),
+          ),
         Expanded(
           child: RefreshIndicator(
             onRefresh: _loadConversations,
@@ -215,7 +246,9 @@ class _DmsListScreenState extends State<DmsListScreen> {
                         child: Text(
                           _unreadOnly && _searchController.text.isEmpty
                               ? 'No unread conversations'
-                              : 'No conversations match your search',
+                              : _searchController.text.isNotEmpty
+                                  ? 'No conversations match your search'
+                                  : 'No conversations yet',
                           style: TextStyle(color: SparrowColors.textSecondary),
                         ),
                       ),
@@ -229,6 +262,18 @@ class _DmsListScreenState extends State<DmsListScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  void _showMessageRequestsSheet(List<Map<String, dynamic>> requests) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MessageRequestsSheet(
+        requests: requests,
+        onChanged: _loadConversations,
+      ),
     );
   }
 
@@ -1203,5 +1248,290 @@ class _MessageHistorySearchSheetState extends State<_MessageHistorySearchSheet> 
     } catch (_) {
       return '';
     }
+  }
+}
+
+/// Lists pending message requests with Accept and Delete actions.
+class _MessageRequestsSheet extends StatefulWidget {
+  const _MessageRequestsSheet({
+    required this.requests,
+    required this.onChanged,
+  });
+
+  final List<Map<String, dynamic>> requests;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_MessageRequestsSheet> createState() => _MessageRequestsSheetState();
+}
+
+class _MessageRequestsSheetState extends State<_MessageRequestsSheet> {
+  late List<Map<String, dynamic>> _requests = List<Map<String, dynamic>>.of(widget.requests);
+  final Set<String> _busy = {};
+
+  void _snack(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? SparrowColors.error : null,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _accept(Map<String, dynamic> conversation) async {
+    final id = conversation['id'] as String?;
+    if (id == null || _busy.contains(id)) return;
+    setState(() => _busy.add(id));
+    try {
+      await SupabaseService().acceptMessageRequest(id);
+      await widget.onChanged();
+      if (!mounted) return;
+      setState(() {
+        _requests.removeWhere((item) => item['id'] == id);
+        _busy.remove(id);
+      });
+      _snack('Moved to your inbox');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy.remove(id));
+      _snack('Could not accept the request. Try again.', isError: true);
+    }
+  }
+
+  Future<void> _delete(Map<String, dynamic> conversation) async {
+    final id = conversation['id'] as String?;
+    if (id == null || _busy.contains(id)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: SparrowColors.surface,
+        title: const Text(
+          'Delete this request?',
+          style: TextStyle(color: SparrowColors.textPrimary),
+        ),
+        content: const Text(
+          'This removes the conversation from your account. They will not be notified.',
+          style: TextStyle(color: SparrowColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: SparrowColors.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete', style: TextStyle(color: SparrowColors.error)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _busy.add(id));
+    try {
+      await SupabaseService().deleteMessageRequest(id);
+      await widget.onChanged();
+      if (!mounted) return;
+      setState(() {
+        _requests.removeWhere((item) => item['id'] == id);
+        _busy.remove(id);
+      });
+      _snack('Request deleted');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy.remove(id));
+      _snack('Could not delete the request. Try again.', isError: true);
+    }
+  }
+
+  Widget _buildRequestTile(Map<String, dynamic> conversation) {
+    final currentUserId = SupabaseService().currentUser?.id;
+    final participants = conversation['participants'] as List<dynamic>?;
+    final other = participants?.whereType<Map>().firstWhere(
+          (participant) => participant['user_id'] != currentUserId,
+          orElse: () => <String, dynamic>{},
+        );
+    final profile = other?['profiles'] as Map<String, dynamic>?;
+    final name = conversationDisplayName(
+      conversation,
+      currentUserId: currentUserId,
+    );
+    final preview =
+        latestConversationMessage(conversation)?['content']?.toString() ?? '';
+    final id = conversation['id'] as String? ?? '';
+    final busy = _busy.contains(id);
+    final avatarUrl = profile?['avatar_url'] as String?;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 24,
+            backgroundColor: SparrowColors.surfaceVariant,
+            backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
+                ? CachedNetworkImageProvider(avatarUrl)
+                : null,
+            child: avatarUrl == null || avatarUrl.isEmpty
+                ? Text(
+                    name.isNotEmpty ? name[0].toUpperCase() : '?',
+                    style: const TextStyle(
+                      color: SparrowColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: SparrowColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  preview.isEmpty ? 'No message preview' : preview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: SparrowColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: busy ? null : () => _delete(conversation),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: SparrowColors.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 4),
+          ElevatedButton(
+            onPressed: busy ? null : () => _accept(conversation),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SparrowColors.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: busy
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text(
+                    'Accept',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.75,
+      ),
+      decoration: BoxDecoration(
+        color: SparrowColors.surface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(SparrowConstants.borderRadiusXLarge),
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: SparrowColors.divider,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.mark_chat_unread_outlined,
+                    color: SparrowColors.primary,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Message requests',
+                      style: TextStyle(
+                        color: SparrowColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${_requests.length} pending',
+                    style: const TextStyle(
+                      color: SparrowColors.textTertiary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(color: SparrowColors.divider, height: 1),
+            Flexible(
+              child: _requests.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(
+                        child: Text(
+                          'No message requests',
+                          style: TextStyle(color: SparrowColors.textSecondary),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _requests.length,
+                      itemBuilder: (context, index) =>
+                          _buildRequestTile(_requests[index]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

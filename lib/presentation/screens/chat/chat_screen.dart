@@ -16,6 +16,8 @@ import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/presentation/components/group_info_sheet.dart';
+import 'package:sparrow/presentation/components/message_request_banner.dart';
+import 'package:sparrow/core/utils/message_requests.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -36,6 +38,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _otherParticipant;
   Map<String, dynamic>? _conversation;
   List<Map<String, dynamic>> _groupMembers = [];
+  bool _isPendingRequest = false;
+  bool _requestBusy = false;
   bool _isLoading = true;
   bool _isSending = false;
 
@@ -85,6 +89,7 @@ class _ChatScreenState extends State<ChatScreen> {
             *,
             participants:conversation_participants!inner (
               user_id,
+              request_status,
               profiles:user_id (id, username, display_name, avatar_url)
             )
           ''')
@@ -105,6 +110,9 @@ class _ChatScreenState extends State<ChatScreen> {
             );
       _otherParticipant = other?['profiles'] as Map<String, dynamic>?;
       _conversation = conversation;
+
+      final pendingRequest =
+          !isGroup && isPendingMessageRequest(conversation, currentUserId);
 
       List<Map<String, dynamic>> groupMembers = const [];
       if (isGroup) {
@@ -129,6 +137,7 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           _messages = List<Map<String, dynamic>>.from(msgResponse);
           _groupMembers = List<Map<String, dynamic>>.from(groupMembers);
+          _isPendingRequest = pendingRequest;
           _isLoading = false;
         });
         _scrollToBottom();
@@ -624,6 +633,12 @@ class _ChatScreenState extends State<ChatScreen> {
           ? Center(child: CircularProgressIndicator(color: SparrowColors.primary))
           : Column(
               children: [
+                if (_isPendingRequest)
+                  MessageRequestBanner(
+                    onAccept: _acceptRequest,
+                    onDelete: _deleteRequest,
+                    isBusy: _requestBusy,
+                  ),
                 // Messages list
                 Expanded(
                   child: _messages.isEmpty
@@ -641,8 +656,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                 ),
 
-                // Message input
-                _buildMessageInput(),
+                // Message input (locked until a pending request is accepted)
+                _isPendingRequest ? _buildPendingRequestFooter() : _buildMessageInput(),
               ],
             ),
     );
@@ -941,6 +956,105 @@ class _ChatScreenState extends State<ChatScreen> {
           child: SvgPicture.asset(
             'assets/icons/photo_library.svg',
             colorFilter: ColorFilter.mode(SparrowColors.textTertiary, BlendMode.srcIn),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _acceptRequest() async {
+    setState(() => _requestBusy = true);
+    try {
+      await SupabaseService().acceptMessageRequest(widget.conversationId);
+      if (!mounted) return;
+      setState(() {
+        _isPendingRequest = false;
+        _requestBusy = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Moved to your inbox'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _requestBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Could not accept the request. Try again.'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteRequest() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: SparrowColors.surface,
+        title: const Text(
+          'Delete this request?',
+          style: TextStyle(color: SparrowColors.textPrimary),
+        ),
+        content: const Text(
+          'This removes the conversation from your account. They will not be notified.',
+          style: TextStyle(color: SparrowColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: SparrowColors.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete', style: TextStyle(color: SparrowColors.error)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _requestBusy = true);
+    try {
+      await SupabaseService().deleteMessageRequest(widget.conversationId);
+      if (!mounted) return;
+      context.go(SparrowConstants.routeDms);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _requestBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Could not delete the request. Try again.'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Widget _buildPendingRequestFooter() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: SparrowColors.background,
+        border: Border(
+          top: BorderSide(color: SparrowColors.divider, width: 0.5),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Text(
+          'Accept this request to reply.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: SparrowColors.textTertiary,
+            fontSize: 12,
           ),
         ),
       ),

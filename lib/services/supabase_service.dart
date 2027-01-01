@@ -2562,6 +2562,25 @@ class SupabaseService {
   }
 
   // ---------------------------------------------------------------------------
+  // Conversations — message requests
+  // ---------------------------------------------------------------------------
+
+  /// Accept a pending message request so the conversation moves to the inbox.
+  Future<void> acceptMessageRequest(String conversationId) async {
+    await client.rpc('accept_sparrow_message_request', params: {
+      'p_conversation_id': conversationId,
+    });
+  }
+
+  /// Delete a pending message request. The recipient leaves the conversation;
+  /// the sender keeps their copy and a later message starts a new request.
+  Future<void> deleteMessageRequest(String conversationId) async {
+    await client.rpc('delete_sparrow_message_request', params: {
+      'p_conversation_id': conversationId,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Content Moderation — Reports
   // ---------------------------------------------------------------------------
 
