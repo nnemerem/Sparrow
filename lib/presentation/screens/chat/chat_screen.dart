@@ -14,6 +14,8 @@ import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
 import 'package:sparrow/presentation/components/animated_typing_dots.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/utils/group_conversation.dart';
+import 'package:sparrow/presentation/components/group_info_sheet.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -32,6 +34,8 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<List<Map<String, dynamic>>>? _typingSubscription;
   List<Map<String, dynamic>> _messages = [];
   Map<String, dynamic>? _otherParticipant;
+  Map<String, dynamic>? _conversation;
+  List<Map<String, dynamic>> _groupMembers = [];
   bool _isLoading = true;
   bool _isSending = false;
 
@@ -87,13 +91,31 @@ class _ChatScreenState extends State<ChatScreen> {
           .eq('id', widget.conversationId)
           .single();
 
-      // Find other participant
+      final conversation = Map<String, dynamic>.from(convResponse);
+      final isGroup = conversation['is_group'] == true;
+
+      // Direct chats show the other participant; groups show their own name
+      // and member list instead of whichever member happens to come first.
       final participants = convResponse['participants'] as List<dynamic>;
-      final other = participants.firstWhere(
-        (p) => p['user_id'] != currentUserId,
-        orElse: () => null,
-      );
+      final other = isGroup
+          ? null
+          : participants.firstWhere(
+              (p) => p['user_id'] != currentUserId,
+              orElse: () => null,
+            );
       _otherParticipant = other?['profiles'] as Map<String, dynamic>?;
+      _conversation = conversation;
+
+      List<Map<String, dynamic>> groupMembers = const [];
+      if (isGroup) {
+        try {
+          groupMembers = await SupabaseService().getGroupMembers(
+            widget.conversationId,
+          );
+        } catch (_) {
+          groupMembers = const [];
+        }
+      }
 
       // Get messages
       final msgResponse = await SupabaseService().client
@@ -106,6 +128,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           _messages = List<Map<String, dynamic>>.from(msgResponse);
+          _groupMembers = List<Map<String, dynamic>>.from(groupMembers);
           _isLoading = false;
         });
         _scrollToBottom();
@@ -595,46 +618,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       backgroundColor: SparrowColors.background,
       appBar: AppBar(
-        title: _otherParticipant != null
-            ? GestureDetector(
-                onTap: () {
-                  final username = _otherParticipant!['username'] as String?;
-                  if (username != null) {
-                    context.push('/user/$username');
-                  }
-                },
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundColor: SparrowColors.surfaceVariant,
-                      backgroundImage: _otherParticipant!['avatar_url'] != null
-                          ? CachedNetworkImageProvider(_otherParticipant!['avatar_url'])
-                          : null,
-                      child: _otherParticipant!['avatar_url'] == null
-                          ? Text(
-                              _otherParticipant!['username']?[0]?.toUpperCase() ?? '?',
-                              style: const TextStyle(
-                                color: SparrowColors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      _otherParticipant!['display_name'] ??
-                          _otherParticipant!['username'] ??
-                          'Unknown',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            : const Text('Chat'),
+        title: _buildChatTitle(),
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: SparrowColors.primary))
@@ -686,6 +670,19 @@ class _ChatScreenState extends State<ChatScreen> {
             crossAxisAlignment:
                 isOwn ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
+              // Sender name for group messages from other members.
+              if (_conversation?['is_group'] == true && !isOwn)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 2),
+                  child: Text(
+                    _getUserName(message['sender_id'] as String? ?? ''),
+                    style: const TextStyle(
+                      color: SparrowColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               // Reply context
               if (replyTo != null) ...[
                 _buildReplyPreview(message, replyTo),
@@ -1174,12 +1171,128 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   String _getUserName(String userId) {
+    for (final member in _groupMembers) {
+      if (member['user_id'] == userId) {
+        return groupMemberDisplayName(member);
+      }
+    }
     // Try to find the username from the conversation participants or messages
     final other = _otherParticipant;
     if (other != null && other['id'] == userId) {
       return other['username'] as String? ?? 'User';
     }
     return 'User';
+  }
+
+  Widget _buildChatTitle() {
+    final conversation = _conversation;
+    if (conversation != null && conversation['is_group'] == true) {
+      final avatarUrl = groupConversationAvatarUrl(conversation);
+      return GestureDetector(
+        onTap: _showGroupInfo,
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: SparrowColors.surfaceVariant,
+              backgroundImage:
+                  avatarUrl != null ? CachedNetworkImageProvider(avatarUrl) : null,
+              child: avatarUrl == null
+                  ? const Icon(
+                      Icons.group,
+                      size: 18,
+                      color: SparrowColors.textPrimary,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    groupConversationName(conversation),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    groupMemberCountLabel(_groupMembers.length),
+                    style: const TextStyle(
+                      color: SparrowColors.textTertiary,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final other = _otherParticipant;
+    if (other == null) return const Text('Chat');
+    return GestureDetector(
+      onTap: () {
+        final username = other['username'] as String?;
+        if (username != null) {
+          context.push('/user/$username');
+        }
+      },
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: SparrowColors.surfaceVariant,
+            backgroundImage: other['avatar_url'] != null
+                ? CachedNetworkImageProvider(other['avatar_url'])
+                : null,
+            child: other['avatar_url'] == null
+                ? Text(
+                    other['username']?[0]?.toUpperCase() ?? '?',
+                    style: const TextStyle(
+                      color: SparrowColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              other['display_name'] ?? other['username'] ?? 'Unknown',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showGroupInfo() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => GroupInfoSheet(
+        conversationId: widget.conversationId,
+        onChanged: _loadConversation,
+        onLeftGroup: () {
+          if (mounted) {
+            context.go(SparrowConstants.routeDms);
+          }
+        },
+      ),
+    );
   }
 
   Future<void> _sendTypingIndicator(bool isTyping) async {

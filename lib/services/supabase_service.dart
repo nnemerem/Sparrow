@@ -7,6 +7,7 @@ import 'package:sparrow/core/utils/creator_analytics.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/utils/for_you_post_mapper.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/services/media_service.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 
@@ -2451,45 +2452,113 @@ class SupabaseService {
     return response;
   }
 
-  /// Update group conversation metadata (name, avatar).
-  /// Only the group owner can update.
-  Future<void> updateGroupConversation({
-    required String conversationId,
-    String? name,
-    String? avatarUrl,
-  }) async {
-    final currentUserId = currentUser!.id;
-    final updates = <String, dynamic>{'updated_at': DateTime.now().toIso8601String()};
-    if (name != null) updates['group_name'] = name;
-    if (avatarUrl != null) updates['group_avatar_url'] = avatarUrl;
+  /// Load a group's participants with their roles, owner first.
+  Future<List<Map<String, dynamic>>> getGroupMembers(
+    String conversationId,
+  ) async {
+    final response = await client
+        .from(SparrowConstants.tableConversationParticipants)
+        .select('''
+          user_id,
+          member_role,
+          created_at,
+          profiles:user_id (id, username, display_name, avatar_url)
+        ''')
+        .eq('conversation_id', conversationId)
+        .order('created_at', ascending: true);
 
-    await client.from(SparrowConstants.tableConversations).update(updates)
-        .eq('id', conversationId)
-        .eq('group_owner_id', currentUserId);
+    final members = List<Map<String, dynamic>>.from(response as List);
+    members.sort(compareGroupMembers);
+    return members;
   }
 
-  /// Add participants to a group conversation. Only the group owner can add.
-  Future<void> addGroupParticipants({
+  /// Update group conversation metadata (name, avatar) through the
+  /// owner/admin RPC.
+  Future<void> updateGroupConversation({
+    required String conversationId,
+    required String name,
+    String? avatarUrl,
+  }) async {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty || trimmedName.length > 80) {
+      throw ArgumentError('Group names must contain 1–80 characters.');
+    }
+    if (avatarUrl != null && avatarUrl.length > 2048) {
+      throw ArgumentError('Group avatar URL is too long.');
+    }
+    await client.rpc('update_sparrow_group_details', params: {
+      'p_conversation_id': conversationId,
+      'p_name': trimmedName,
+      'p_avatar_url': avatarUrl,
+    });
+  }
+
+  /// Add participants to a group (owner or admin). Returns how many new rows
+  /// were created; the RPC ignores members who are already in the group.
+  Future<int> addGroupParticipants({
     required String conversationId,
     required List<String> participantIds,
   }) async {
-    await client.from(SparrowConstants.tableConversationParticipants).insert(
-      participantIds.map((uid) => {
-        'conversation_id': conversationId,
-        'user_id': uid,
-        'created_at': DateTime.now().toIso8601String(),
-      }).toList(),
+    final distinct = participantIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (distinct.isEmpty || distinct.length > 100) {
+      throw ArgumentError('Provide between 1 and 100 distinct participant IDs.');
+    }
+    final response = await client.rpc(
+      'add_sparrow_group_participants',
+      params: {
+        'p_conversation_id': conversationId,
+        'p_user_ids': distinct,
+      },
     );
+    if (response is! int) {
+      throw StateError('The group participant RPC returned an invalid count.');
+    }
+    return response;
   }
 
-  /// Remove a participant from a group conversation.
+  /// Remove a participant. Owners and admins may remove members; any
+  /// participant may remove themselves to leave the group.
   Future<void> removeGroupParticipant({
     required String conversationId,
     required String userId,
   }) async {
-    await client.from(SparrowConstants.tableConversationParticipants).delete()
-        .eq('conversation_id', conversationId)
-        .eq('user_id', userId);
+    await client.rpc('remove_sparrow_group_participant', params: {
+      'p_conversation_id': conversationId,
+      'p_user_id': userId,
+    });
+  }
+
+  /// Leave a group conversation. When the owner leaves, the RPC transfers
+  /// ownership to the earliest admin (or earliest member) first.
+  Future<void> leaveGroupConversation(String conversationId) async {
+    final userId = currentUser?.id;
+    if (userId == null) {
+      throw StateError('Sign in to leave a group conversation.');
+    }
+    await removeGroupParticipant(
+      conversationId: conversationId,
+      userId: userId,
+    );
+  }
+
+  /// Promote a member to admin or demote an admin to member (owner only).
+  Future<void> setGroupMemberRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) async {
+    if (role != groupRoleAdmin && role != groupRoleMember) {
+      throw ArgumentError('Roles must be admin or member.');
+    }
+    await client.rpc('set_sparrow_group_role', params: {
+      'p_conversation_id': conversationId,
+      'p_user_id': userId,
+      'p_role': role,
+    });
   }
 
   // ---------------------------------------------------------------------------

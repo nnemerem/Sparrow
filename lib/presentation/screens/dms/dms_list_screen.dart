@@ -11,6 +11,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/conversation_service.dart';
 import 'package:sparrow/core/utils/conversation_filter.dart';
+import 'package:sparrow/core/utils/group_conversation.dart';
 
 class DmsListScreen extends StatefulWidget {
   const DmsListScreen({super.key});
@@ -273,11 +274,15 @@ class _DmsListScreenState extends State<DmsListScreen> {
   Widget _buildConversationTile(Map<String, dynamic> conversation) {
     final participants = conversation['participants'] as List<dynamic>?;
     final currentUserId = SupabaseService().currentUser?.id;
+    final isGroup = isGroupConversation(conversation);
     final otherParticipant = participants?.whereType<Map>().firstWhere(
       (p) => p['user_id'] != currentUserId,
       orElse: () => <String, dynamic>{},
     );
     final profile = otherParticipant?['profiles'] as Map<String, dynamic>?;
+    final avatarUrl = isGroup
+        ? groupConversationAvatarUrl(conversation)
+        : profile?['avatar_url'] as String?;
     final lastMessage = latestConversationMessage(conversation);
     final displayName = conversationDisplayName(
       conversation,
@@ -292,18 +297,26 @@ class _DmsListScreenState extends State<DmsListScreen> {
           CircleAvatar(
             radius: 26,
             backgroundColor: SparrowColors.surfaceVariant,
-            backgroundImage: profile?['avatar_url'] != null
-                ? CachedNetworkImageProvider(profile!['avatar_url'])
+            backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
+                ? CachedNetworkImageProvider(avatarUrl)
                 : null,
-            child: profile?['avatar_url'] == null
-                ? Text(
-                    displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                    style: const TextStyle(
-                      color: SparrowColors.textPrimary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  )
+            child: avatarUrl == null || avatarUrl.isEmpty
+                ? (isGroup
+                    ? const Icon(
+                        Icons.group,
+                        color: SparrowColors.textPrimary,
+                        size: 24,
+                      )
+                    : Text(
+                        displayName.isNotEmpty
+                            ? displayName[0].toUpperCase()
+                            : '?',
+                        style: const TextStyle(
+                          color: SparrowColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ))
                 : null,
           ),
         ],
