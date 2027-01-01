@@ -140,8 +140,18 @@ void main() {
       onRemove: (m) => removed.add(m['user_id'] as String),
     );
 
-    // The owner has no menu on themselves; admin and member do.
-    expect(find.byIcon(Icons.more_horiz), findsNWidgets(2));
+    // Everyone can leave, so the owner has a Leave group menu too.
+    expect(find.byIcon(Icons.more_horiz), findsNWidgets(3));
+
+    await tester.tap(memberMenu('Ola Owner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave group'), findsOneWidget);
+    expect(find.text('Make admin'), findsNothing);
+    expect(find.text('Remove admin'), findsNothing);
+    expect(find.text('Remove from group'), findsNothing);
+    // Dismiss the open menu by tapping the barrier.
+    await tester.tapAt(const Offset(20, 580));
+    await tester.pumpAndSettle();
 
     await tester.tap(memberMenu('Mira Member'));
     await tester.pumpAndSettle();
