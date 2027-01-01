@@ -92,10 +92,12 @@ void main() {
     expect(find.text('20 of 20 tagged'), findsOneWidget);
   });
 
-  testWidgets('explains an empty result and a failed search', (tester) async {
+  testWidgets('explains an empty result', (tester) async {
     await pumpSheet(tester, search: (_) async => const []);
     expect(find.text('No people found'), findsOneWidget);
+  });
 
+  testWidgets('explains a failed search', (tester) async {
     await pumpSheet(tester, search: (_) async => throw Exception('offline'));
     expect(find.text('Could not search for people.'), findsOneWidget);
   });

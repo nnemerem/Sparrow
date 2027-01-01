@@ -90,11 +90,11 @@ String? tagSummary(Map<String, dynamic> post, {int maxNames = 2}) {
   if (people.isEmpty) return null;
   final names = people.take(maxNames).map((person) => '@${person.username}').toList();
   final remaining = people.length - names.length;
-  final joined = names.length == 1
-      ? names.first
-      : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
-  if (remaining <= 0) return 'with $joined';
-  return 'with $joined and $remaining other${remaining == 1 ? '' : 's'}';
+  if (remaining > 0) {
+    return 'with ${names.join(', ')} and $remaining other${remaining == 1 ? '' : 's'}';
+  }
+  if (names.length == 1) return 'with ${names.first}';
+  return 'with ${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
 }
 
 /// Whether [currentUserId] may change this post's tags.

@@ -68,7 +68,7 @@ void main() {
         embedTag('c', 'cara'),
       ]);
       expect(tagSummary(post), 'with @alice, @bob and 1 other');
-      expect(tagSummary(post, maxNames: 3), 'with @alice, @bob and cara');
+      expect(tagSummary(post, maxNames: 3), 'with @alice, @bob and @cara');
     });
 
     test('no tags means no summary', () {
