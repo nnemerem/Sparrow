@@ -261,7 +261,7 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
       // Story mentions are stored after the story exists, and a failure here
       // must not delete the published story.
       var mentionsSaved = true;
-      final usernames = storyMentionUsernames(_textContent);
+      final usernames = storyMentionUsernames(_textContent ?? '');
       if (usernames.isNotEmpty) {
         try {
           final ids = <String>[];
@@ -278,7 +278,7 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
         try {
           await SupabaseService().notifyMentions(
             actorId: currentUserId,
-            text: _textContent,
+            text: _textContent ?? '',
             mentionedIn: 'mentioned you in their story',
             contextData: {
               'actor_id': currentUserId,
@@ -292,7 +292,7 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
               mentionsSaved
                   ? 'Story shared successfully!'
