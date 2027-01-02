@@ -658,7 +658,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
           const SizedBox(height: 32),
           ElevatedButton.icon(
             onPressed: _pickVideo,
-            icon: SvgPicture.asset('assets/icons/video_library.svg', width: 20, height: 20),
+            icon: SvgPicture.asset('assets/icons/video_library.svg', width: 20, height: 20, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
             label: const Text('Select Video'),
             style: ElevatedButton.styleFrom(
               backgroundColor: SparrowColors.primary,
@@ -786,7 +786,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: _isPosting ? null : () => setState(() => _isEditing = true),
-                    icon: SvgPicture.asset('assets/icons/trim.svg', width: 20, height: 20),
+                    icon: SvgPicture.asset('assets/icons/trim.svg', width: 20, height: 20, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                     label: Text(
                       _hasFullRangeSelection
                           ? 'Trim video'

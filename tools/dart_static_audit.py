@@ -319,6 +319,35 @@ def check_file(path, packages, violations):
             line = src.count('\n', 0, m.start()) + 1
             violations.append(f'{rel}:{line}: import target does not exist: {imp}')
 
+    # Icon tint + asset existence guard. The SVGs are drawn with
+    # stroke="currentColor", which Flutter renders black, so an untinted icon
+    # is invisible on the dark theme.
+    for m in re.finditer(r'SvgPicture\.asset\(', code):
+        depth = 0
+        k = m.end() - 1
+        while k < len(code):
+            if code[k] == '(':
+                depth += 1
+            elif code[k] == ')':
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        region = code[m.start():k + 1]
+        raw = src[m.start():k + 1]
+        line = src.count('\n', 0, m.start()) + 1
+        asset_match = re.search(r"'(assets/[^']+)'", raw)
+        if asset_match:
+            asset = asset_match.group(1)
+            if asset.startswith('assets/icons/') and not os.path.exists(
+                    os.path.join(ROOT, asset)):
+                violations.append(
+                    f'{rel}:{line}: icon asset does not exist: {asset}')
+            if asset.startswith('assets/icons/') and 'colorFilter' not in region:
+                violations.append(
+                    f'{rel}:{line}: untinted SVG icon {asset} renders black on '
+                    f'the dark theme — add colorFilter (or use SparrowIcon)')
+
     # CachedNetworkImage positional guard
     for m in re.finditer(r'CachedNetworkImage\(', code):
         rest = code[m.end():]

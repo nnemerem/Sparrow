@@ -1194,6 +1194,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               'assets/icons/comment.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: () {
               setState(() => _showAllComments = !_showAllComments);
@@ -1207,6 +1208,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               'assets/icons/send.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: _onShare,
             padding: EdgeInsets.zero,
@@ -1238,6 +1240,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               _isSaved ? 'assets/icons/bookmark_filled.svg' : 'assets/icons/bookmark.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: _onSave,
             padding: EdgeInsets.zero,
@@ -1605,7 +1608,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: SvgPicture.asset('assets/icons/link.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/link.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Copy link'),
                 onTap: () {
                   Navigator.of(context).pop();
@@ -1613,7 +1616,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 },
               ),
               ListTile(
-                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Report'),
                 onTap: () {
                   final rootNavigator = Navigator.of(context, rootNavigator: true);
@@ -1629,7 +1632,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 },
               ),
               ListTile(
-                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Add to collection'),
                 onTap: () {
                   Navigator.of(context).pop();

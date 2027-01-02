@@ -277,6 +277,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                     'assets/icons/menu.svg',
                     width: 26,
                     height: 26,
+                    colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
                   ),
                   onPressed: () => _showMenuOptions(),
                 ),
@@ -298,6 +299,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                     'assets/icons/more_vert.svg',
                     width: 26,
                     height: 26,
+                    colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
                   ),
                   onPressed: () => _showUserOptions(),
                 ),
@@ -328,10 +330,10 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                         labelColor: SparrowColors.textPrimary,
                         unselectedLabelColor: SparrowColors.textSecondary,
                         tabs: [
-                          Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24)),
-                          Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
+                          Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
+                          Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
                           const Tab(icon: Icon(Icons.star_outline_rounded)),
-                          Tab(icon: SvgPicture.asset('assets/icons/tag.svg', width: 24, height: 24)),
+                          Tab(icon: SvgPicture.asset('assets/icons/tag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
                         ],
                       ),
                     ),
@@ -488,6 +490,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                   'assets/icons/plus.svg',
                   width: 18,
                   height: 18,
+                  colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
                 ),
                 label: const Text('Create'),
               ),
@@ -875,7 +878,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
               ),
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/settings.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/settings.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('Settings'),
               onTap: () {
                 Navigator.pop(context);
@@ -883,12 +886,12 @@ class _UserProfileScreenState extends State<UserProfileScreen>
               },
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/help.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/help.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('Help'),
               onTap: () => Navigator.pop(context),
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/info.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/info.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('About'),
               onTap: () => Navigator.pop(context),
             ),
@@ -943,7 +946,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
               ),
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('Report'),
               onTap: () {
                 Navigator.pop(context);

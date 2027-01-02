@@ -13,6 +13,8 @@ import 'package:sparrow/services/conversation_service.dart';
 import 'package:sparrow/core/utils/conversation_filter.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
+import 'package:sparrow/presentation/components/sparrow_load_error.dart';
 import 'package:sparrow/core/utils/conversation_pin.dart';
 
 class DmsListScreen extends StatefulWidget {
@@ -28,6 +30,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
   final TextEditingController _searchController = TextEditingController();
   bool _unreadOnly = false;
   bool _isLoading = true;
+  Object? _loadError;
 
   @override
   void dispose() {
@@ -47,9 +50,36 @@ class _DmsListScreenState extends State<DmsListScreen> {
       if (currentUserId == null) return;
 
       // Get conversations with last message and other participant
-      final response = await SupabaseService().client
-          .from(SparrowConstants.tableConversations)
-          .select('''
+      final response = await _fetchConversations(currentUserId);
+
+      final unread = await _loadUnreadCounts(currentUserId);
+
+      if (mounted) {
+        setState(() {
+          _conversations = List<Map<String, dynamic>>.from(response)
+            ..sort((a, b) => compareConversationsPinnedFirst(a, b, currentUserId));
+          _unreadCounts
+            ..clear()
+            ..addAll(unread);
+          _isLoading = false;
+          _loadError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _loadError = e;
+        });
+      }
+    }
+  }
+
+  /// Loads the inbox, falling back to the pre-migration column set when the
+  /// deployed database predates message requests and pinned chats.
+  Future<List<Map<String, dynamic>>> _fetchConversations(
+      String currentUserId) async {
+    const full = '''
             *,
             participants:conversation_participants!inner (
               user_id,
@@ -64,27 +94,45 @@ class _DmsListScreenState extends State<DmsListScreen> {
               sender_id,
               is_read
             )
-          ''')
+          ''';
+    const legacy = '''
+            *,
+            participants:conversation_participants!inner (
+              user_id,
+              profiles:user_id (id, username, display_name, avatar_url)
+            ),
+            last_message:messages!conversation_id (
+              id,
+              content,
+              created_at,
+              sender_id,
+              is_read
+            )
+          ''';
+    try {
+      return await SupabaseService()
+          .client
+          .from(SparrowConstants.tableConversations)
+          .select(full)
           .eq('conversation_participants.user_id', currentUserId)
           .order('updated_at', ascending: false);
-
-      final unread = await _loadUnreadCounts(currentUserId);
-
-      if (mounted) {
-        setState(() {
-          _conversations = List<Map<String, dynamic>>.from(response)
-            ..sort((a, b) => compareConversationsPinnedFirst(a, b, currentUserId));
-          _unreadCounts
-            ..clear()
-            ..addAll(unread);
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+    } on Object catch (error) {
+      if (!isMissingSchemaError(error)) rethrow;
+      return SupabaseService()
+          .client
+          .from(SparrowConstants.tableConversations)
+          .select(legacy)
+          .eq('conversation_participants.user_id', currentUserId)
+          .order('updated_at', ascending: false);
     }
+  }
+
+  void _retryLoad() {
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    _loadConversations();
   }
 
   Future<Map<String, int>> _loadUnreadCounts(String currentUserId) async {
@@ -127,6 +175,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
               'assets/icons/edit.svg',
               width: 26,
               height: 26,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: () => _showNewMessageSheet(),
           ),
@@ -135,6 +184,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
               'assets/icons/person_add.svg',
               width: 26,
               height: 26,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: () => _showCreateGroupSheet(),
           ),
@@ -142,9 +192,15 @@ class _DmsListScreenState extends State<DmsListScreen> {
       ),
       body: _isLoading
           ? _buildLoadingState()
-          : _conversations.isEmpty
-              ? _buildEmptyState()
-              : _buildConversationList(),
+          : _loadError != null
+              ? SparrowLoadError(
+                  title: 'Couldn’t load your messages',
+                  error: _loadError,
+                  onRetry: _retryLoad,
+                )
+              : _conversations.isEmpty
+                  ? _buildEmptyState()
+                  : _buildConversationList(),
     );
   }
 
@@ -612,7 +668,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
             const SizedBox(height: 24),
             ElevatedButton.icon(
               onPressed: () => _showNewMessageSheet(),
-              icon: SvgPicture.asset('assets/icons/edit.svg', width: 20, height: 20),
+              icon: SvgPicture.asset('assets/icons/edit.svg', width: 20, height: 20, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
               label: const Text('Send Message'),
             ),
           ],

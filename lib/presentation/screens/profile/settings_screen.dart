@@ -283,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onPressed: () {
                           GuestMode.exitGuestMode(context);
                         },
-                        icon: SvgPicture.asset('assets/icons/person_add.svg', width: 20, height: 20),
+                        icon: SvgPicture.asset('assets/icons/person_add.svg', width: 20, height: 20, colorFilter: ColorFilter.mode(SparrowColors.primary, BlendMode.srcIn)),
                         label: const Text(
                           'Switch to Real Account',
                           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),

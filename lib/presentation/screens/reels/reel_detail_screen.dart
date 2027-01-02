@@ -1231,7 +1231,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
-                  leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                  leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                   title: const Text('Report'),
                   onTap: () {
                     Navigator.of(context).pop();
@@ -1239,7 +1239,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                   },
                 ),
                 ListTile(
-                  leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
+                  leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                   title: const Text('Add to collection'),
                   onTap: () {
                     Navigator.of(context).pop();
@@ -1589,6 +1589,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                     'assets/icons/keyboard_arrow_down.svg',
                     width: 28,
                     height: 28,
+                    colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
                   ),
                   onPressed: () => context.pop(),
                 ),

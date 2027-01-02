@@ -331,6 +331,7 @@ class _SearchScreenState extends State<SearchScreen> {
             'assets/icons/arrow_back.svg',
             width: 24,
             height: 24,
+            colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
           ),
           onPressed: () => context.pop(),
         ),

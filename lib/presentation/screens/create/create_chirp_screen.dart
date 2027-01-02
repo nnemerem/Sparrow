@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/post_audience.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 import 'package:sparrow/presentation/components/audience_picker.dart';
 import 'package:sparrow/presentation/components/tag_people_sheet.dart';
 import 'package:sparrow/config/constants.dart';
@@ -407,16 +408,33 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
       // have committed before a response was lost. Retain media in that case;
       // cleanup is safe only for failures before this boundary.
       parentWriteAttempted = true;
-      await SupabaseService().client.from(SparrowConstants.tableChirps).insert({
+      final postRow = {
         'id': postId,
         'user_id': currentUserId,
         'caption': _captionController.text.trim(),
-        'location': _locationController.text.trim().isEmpty ? null : _locationController.text.trim(),
+        'location': _locationController.text.trim().isEmpty
+            ? null
+            : _locationController.text.trim(),
         'media': mediaList,
         'post_type': mediaList.length > 1 ? 'carousel' : mediaList.first['type'],
         'audience': _audience,
         'created_at': DateTime.now().toIso8601String(),
-      });
+      };
+      try {
+        await SupabaseService()
+            .client
+            .from(SparrowConstants.tableChirps)
+            .insert(postRow);
+      } on Object catch (error) {
+        // A deployed database that predates per-post audiences rejects the
+        // `audience` column; publishing must still work, so retry as public.
+        if (!isMissingSchemaError(error)) rethrow;
+        postRow.remove('audience');
+        await SupabaseService()
+            .client
+            .from(SparrowConstants.tableChirps)
+            .insert(postRow);
+      }
       parentCreated = true;
 
       // Tags are saved after the post exists. A failure here is reported but
@@ -491,6 +509,7 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
             'assets/icons/close.svg',
             width: 26,
             height: 26,
+            colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
           ),
           onPressed: _isPosting || _isSavingDraft ? null : _closeComposer,
         ),
