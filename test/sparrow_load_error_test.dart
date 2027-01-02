@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/presentation/components/sparrow_load_error.dart';
 
 Future<void> pumpError(

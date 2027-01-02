@@ -32,10 +32,11 @@ class SparrowLoadError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final failure = error;
     final explanation = message ??
-        (error == null
+        (failure == null
             ? 'Something went wrong. Check your connection and try again.'
-            : loadErrorMessage(error));
+            : loadErrorMessage(failure));
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
