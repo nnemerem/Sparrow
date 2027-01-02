@@ -2588,6 +2588,90 @@ class SupabaseService {
     });
   }
 
+  /// Highlights belonging to [userId], newest first, with the cover story.
+  Future<List<Map<String, dynamic>>> fetchHighlights(String userId) async {
+    final response = await client
+        .from('story_highlights')
+        .select('''
+          *,
+          cover:cover_story_id (id, media_url, thumbnail_url, media_type)
+        ''')
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Stories inside a highlight, in highlight order.
+  Future<List<Map<String, dynamic>>> fetchHighlightStories(String highlightId) async {
+    final response = await client
+        .from('highlight_stories')
+        .select('''
+          position,
+          story:story_id (*)
+        ''')
+        .eq('highlight_id', highlightId)
+        .order('position', ascending: true);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Stories the signed-in user can highlight (their own, newest first).
+  Future<List<Map<String, dynamic>>> fetchOwnHighlightableStories() async {
+    final currentUserId = currentUser?.id;
+    if (currentUserId == null) return [];
+    final response = await client
+        .from(SparrowConstants.tableStories)
+        .select('id, media_url, thumbnail_url, media_type, caption, created_at')
+        .eq('user_id', currentUserId)
+        .order('created_at', ascending: false)
+        .limit(60);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Create a highlight titled [title] containing [storyIds]; returns its id.
+  Future<String> createHighlight(String title, List<String> storyIds) async {
+    final response = await client.rpc('create_sparrow_highlight', params: {
+      'p_title': title,
+      'p_story_ids': storyIds,
+    });
+    return '$response';
+  }
+
+  /// Append stories to a highlight; returns how many were added.
+  Future<int> addHighlightStories(String highlightId, List<String> storyIds) async {
+    final response = await client.rpc('add_sparrow_highlight_stories', params: {
+      'p_highlight_id': highlightId,
+      'p_story_ids': storyIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
+  }
+
+  Future<void> removeHighlightStory(String highlightId, String storyId) async {
+    await client.rpc('remove_sparrow_highlight_story', params: {
+      'p_highlight_id': highlightId,
+      'p_story_id': storyId,
+    });
+  }
+
+  Future<void> setHighlightCover(String highlightId, String storyId) async {
+    await client.rpc('set_sparrow_highlight_cover', params: {
+      'p_highlight_id': highlightId,
+      'p_story_id': storyId,
+    });
+  }
+
+  Future<void> renameHighlight(String highlightId, String title) async {
+    await client.rpc('rename_sparrow_highlight', params: {
+      'p_highlight_id': highlightId,
+      'p_title': title,
+    });
+  }
+
+  Future<void> deleteHighlight(String highlightId) async {
+    await client.rpc('delete_sparrow_highlight', params: {
+      'p_highlight_id': highlightId,
+    });
+  }
+
   /// Replace the set of people tagged on one of your posts. Returns how many
   /// tags were stored.
   Future<int> setPostTags(String postId, List<String> userIds) async {

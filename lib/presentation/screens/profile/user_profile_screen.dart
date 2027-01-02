@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/highlight_strip.dart';
+import 'package:sparrow/presentation/components/highlight_viewer.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/conversation_service.dart';
@@ -30,6 +32,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
   Map<String, dynamic>? _profile;
   List<Map<String, dynamic>> _chirps = [];
   List<Map<String, dynamic>> _taggedPosts = [];
+  List<Map<String, dynamic>> _highlights = [];
   List<Map<String, dynamic>> _reels = [];
   bool _isLoading = true;
   int _postsCount = 0;
@@ -86,12 +89,29 @@ class _UserProfileScreenState extends State<UserProfileScreen>
           _followRequested = followStatus == 'requested';
           _isLoading = false;
         });
-        await Future.wait([_loadPosts(), _loadReels(), _loadTaggedPosts()]);
+        await Future.wait([
+          _loadPosts(),
+          _loadReels(),
+          _loadTaggedPosts(),
+          _loadHighlights(),
+        ]);
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  Future<void> _loadHighlights() async {
+    final profileId = _profile?['id'] as String?;
+    if (profileId == null) return;
+    try {
+      final highlights = await SupabaseService().fetchHighlights(profileId);
+      if (mounted) setState(() => _highlights = highlights);
+    } catch (_) {
+      // A private account or a failed read leaves the strip empty.
+      if (mounted) setState(() => _highlights = []);
     }
   }
 
@@ -296,6 +316,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                       SliverToBoxAdapter(child: _buildProfileHeader()),
                       SliverToBoxAdapter(child: _buildBio()),
                       SliverToBoxAdapter(child: _buildActionButtons()),
+                      SliverToBoxAdapter(child: _buildHighlightsStrip()),
                   SliverPersistentHeader(
                     pinned: true,
                     delegate: _SliverTabBarDelegate(
@@ -528,6 +549,23 @@ class _UserProfileScreenState extends State<UserProfileScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHighlightsStrip() {
+    if (_highlights.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: HighlightStrip(
+        highlights: _highlights,
+        currentUserId: SupabaseService().currentUser?.id,
+        onOpen: (highlight) => openHighlightViewer(
+          context,
+          highlight: highlight,
+          ownerId: highlight['user_id']?.toString() ?? '',
+          profile: _profile,
+        ),
       ),
     );
   }

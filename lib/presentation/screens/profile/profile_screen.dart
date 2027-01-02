@@ -4,6 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/story_highlights.dart';
+import 'package:sparrow/presentation/components/highlight_editor_sheet.dart';
+import 'package:sparrow/presentation/components/highlight_strip.dart';
+import 'package:sparrow/presentation/components/highlight_viewer.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/router.dart';
 import 'package:sparrow/services/supabase_service.dart';
@@ -32,6 +36,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   List<Map<String, dynamic>> _savedPosts = [];
   List<Map<String, dynamic>> _likedPosts = [];
   List<Map<String, dynamic>> _taggedPosts = [];
+  List<Map<String, dynamic>> _highlights = [];
   List<Map<String, dynamic>> _collections = [];
   String? _selectedCollectionId; // null = view all saved items
   Map<String, List<Map<String, dynamic>>> _collectionItems = {};
@@ -100,6 +105,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           _savedPosts = [];
           _likedPosts = [];
           _taggedPosts = [];
+          _highlights = [];
           _collections = [];
           _collectionItems = {};
           _isLoading = false;
@@ -115,6 +121,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       _loadSavedPosts(),
       _loadLikedPosts(),
       _loadTaggedPosts(),
+      _loadHighlights(),
       _loadCollections(),
     ]);
     final selectedCollectionId = _selectedCollectionId;
@@ -339,6 +346,107 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (mounted) setState(() => _likedPosts = likedItems);
   }
 
+  Future<void> _loadHighlights() async {
+    final currentUserId = SupabaseService().currentUser?.id;
+    if (currentUserId == null) return;
+    try {
+      final highlights = await SupabaseService().fetchHighlights(currentUserId);
+      if (mounted) setState(() => _highlights = highlights);
+    } catch (_) {
+      if (mounted) setState(() => _highlights = []);
+    }
+  }
+
+  Future<void> _openHighlightEditor(Map<String, dynamic>? highlight) async {
+    final currentUserId = SupabaseService().currentUser?.id;
+    if (currentUserId == null) return;
+
+    List<Map<String, dynamic>> stories;
+    List<String> initialStoryIds = const [];
+    try {
+      stories = await SupabaseService().fetchOwnHighlightableStories();
+      if (highlight != null) {
+        final rows = await SupabaseService().fetchHighlightStories(
+          highlight['id'] as String? ?? '',
+        );
+        initialStoryIds = orderedHighlightStories(rows)
+            .map((story) => story['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not load your stories.'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => HighlightEditorSheet(
+        highlight: highlight,
+        initialStoryIds: initialStoryIds,
+        stories: stories,
+        onSave: (title, storyIds) async {
+          final service = SupabaseService();
+          if (highlight == null) {
+            await service.createHighlight(title, storyIds);
+            return;
+          }
+          final highlightId = highlight['id'] as String? ?? '';
+          await service.renameHighlight(highlightId, title);
+          final removed =
+              initialStoryIds.where((id) => !storyIds.contains(id)).toList();
+          for (final storyId in removed) {
+            await service.removeHighlightStory(highlightId, storyId);
+          }
+          final added = storyIds.where((id) => !initialStoryIds.contains(id)).toList();
+          if (added.isNotEmpty) {
+            await service.addHighlightStories(highlightId, added);
+          }
+        },
+        onDelete: highlight == null
+            ? null
+            : () async {
+                await SupabaseService().deleteHighlight(
+                  highlight['id'] as String? ?? '',
+                );
+              },
+      ),
+    );
+    if (mounted) await _loadHighlights();
+  }
+
+  Widget _buildHighlightsStrip() {
+    final currentUserId = SupabaseService().currentUser?.id;
+    if (_highlights.isEmpty && currentUserId == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: HighlightStrip(
+        highlights: _highlights,
+        currentUserId: currentUserId,
+        onOpen: (highlight) => openHighlightViewer(
+          context,
+          highlight: highlight,
+          ownerId: highlight['user_id']?.toString() ?? '',
+          profile: _profile,
+        ),
+        onCreate: currentUserId == null ? null : () => _openHighlightEditor(null),
+        onEdit: currentUserId == null ? null : _openHighlightEditor,
+      ),
+    );
+  }
+
   Future<void> _loadTaggedPosts() async {
     final currentUserId = SupabaseService().currentUser?.id;
     if (currentUserId == null) return;
@@ -443,6 +551,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   SliverToBoxAdapter(child: _buildProfileHeader()),
                   SliverToBoxAdapter(child: _buildBio()),
                   SliverToBoxAdapter(child: _buildActionButtons()),
+                  SliverToBoxAdapter(child: _buildHighlightsStrip()),
                   SliverPersistentHeader(
                     pinned: true,
                     delegate: _SliverTabBarDelegate(
