@@ -85,6 +85,17 @@ void main() {
     });
   });
 
+  group('canRemoveTag', () {
+    test('the author can remove any tag, a tagged person only their own', () {
+      final post = {'user_id': 'author'};
+      expect(canRemoveTag(post, 'author', 'someone'), isTrue);
+      expect(canRemoveTag(post, 'someone', 'someone'), isTrue);
+      expect(canRemoveTag(post, 'someone', 'other'), isFalse);
+      expect(canRemoveTag(post, null, 'someone'), isFalse);
+      expect(canRemoveTag(post, 'author', ''), isFalse);
+    });
+  });
+
   test('the client ceiling matches the database rule', () {
     expect(maxPostTags, 20);
   });

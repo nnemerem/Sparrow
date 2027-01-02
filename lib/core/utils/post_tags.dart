@@ -100,3 +100,14 @@ String? tagSummary(Map<String, dynamic> post, {int maxNames = 2}) {
 /// Whether [currentUserId] may change this post's tags.
 bool canEditPostTags(Map<String, dynamic> post, String? currentUserId) =>
     currentUserId != null && post['user_id'] == currentUserId;
+
+/// Whether [currentUserId] may remove [taggedUserId] from [post]: the author
+/// can remove anyone, and a tagged person can always remove themselves.
+bool canRemoveTag(
+  Map<String, dynamic> post,
+  String? currentUserId,
+  String taggedUserId,
+) {
+  if (currentUserId == null || taggedUserId.isEmpty) return false;
+  return post['user_id'] == currentUserId || taggedUserId == currentUserId;
+}

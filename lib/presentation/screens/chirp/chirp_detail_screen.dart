@@ -12,6 +12,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/post_tags.dart';
+import 'package:sparrow/presentation/components/manage_tags_sheet.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/media_video_service.dart';
@@ -830,6 +832,9 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                   if (caption != null && caption.isNotEmpty)
                     _buildCaption(profile, caption),
 
+                  // People tags
+                  _buildTaggedSection(),
+
                   // Comments preview
                   if (commentsCount > 0)
                     Padding(
@@ -1446,6 +1451,118 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
         controller.dispose();
       }
     });
+  }
+
+  Widget _buildTaggedSection() {
+    final post = _chirp;
+    if (post == null) return const SizedBox.shrink();
+    final people = taggedPeople(post);
+    if (people.isEmpty) return const SizedBox.shrink();
+
+    final currentUserId = SupabaseService().currentUser?.id;
+    final isAuthor = canEditPostTags(post, currentUserId);
+    final amTagged = currentUserId != null &&
+        taggedUserIds(post).contains(currentUserId);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            tagSummary(post) ?? '',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: SparrowColors.textSecondary,
+                ),
+          ),
+          if (amTagged || isAuthor)
+            Row(
+              children: [
+                if (amTagged)
+                  TextButton(
+                    onPressed: _removeMyTag,
+                    child: const Text('Remove tag'),
+                  ),
+                if (isAuthor) ...[
+                  if (amTagged) const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: _openManageTags,
+                    child: const Text('Manage tags'),
+                  ),
+                ],
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _removeMyTag() async {
+    final currentUserId = SupabaseService().currentUser?.id;
+    final postId = _chirp?['id'] as String?;
+    if (currentUserId == null || postId == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: SparrowColors.surface,
+        title: const Text('Remove tag?'),
+        content: const Text(
+          'This removes you from the tagged people on this post. The post stays up.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await SupabaseService().removePostTag(postId, currentUserId);
+      await _loadPost();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tag removed'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not remove the tag. Try again.'),
+            backgroundColor: SparrowColors.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _openManageTags() async {
+    final postId = _chirp?['id'] as String?;
+    if (postId == null) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => ManageTagsSheet(
+        initialTags: taggedPeople(_chirp!),
+        onSave: (userIds) => SupabaseService().setPostTags(postId, userIds),
+      ),
+    );
+    // The sheet may have changed the tags; reload whether it saved or not.
+    if (mounted) await _loadPost();
   }
 
   void _showPostOptions() {

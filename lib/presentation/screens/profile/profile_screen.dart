@@ -31,6 +31,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   List<Map<String, dynamic>> _reels = [];
   List<Map<String, dynamic>> _savedPosts = [];
   List<Map<String, dynamic>> _likedPosts = [];
+  List<Map<String, dynamic>> _taggedPosts = [];
   List<Map<String, dynamic>> _collections = [];
   String? _selectedCollectionId; // null = view all saved items
   Map<String, List<Map<String, dynamic>>> _collectionItems = {};
@@ -42,7 +43,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     _loadAll();
   }
 
@@ -98,6 +99,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           _reels = [];
           _savedPosts = [];
           _likedPosts = [];
+          _taggedPosts = [];
           _collections = [];
           _collectionItems = {};
           _isLoading = false;
@@ -112,6 +114,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       _loadReels(),
       _loadSavedPosts(),
       _loadLikedPosts(),
+      _loadTaggedPosts(),
       _loadCollections(),
     ]);
     final selectedCollectionId = _selectedCollectionId;
@@ -337,6 +340,42 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   @override
+  Future<void> _loadTaggedPosts() async {
+    final currentUserId = SupabaseService().currentUser?.id;
+    if (currentUserId == null) return;
+    try {
+      final response = await SupabaseService()
+          .client
+          .from('post_tags')
+          .select('''
+            created_at,
+            posts:post_id (
+              *,
+              profiles:user_id (id, username, display_name, avatar_url),
+              flutters:post_likes (count),
+              comments:post_comments (count)
+            )
+          ''')
+          .eq('user_id', currentUserId)
+          .order('created_at', ascending: false)
+          .limit(60);
+      final items = <Map<String, dynamic>>[];
+      for (final row in List<Map<String, dynamic>>.from(response)) {
+        final post = row['posts'];
+        if (post is Map) {
+          items.add({
+            ...Map<String, dynamic>.from(post),
+            '_taggedAt': row['created_at'],
+          });
+        }
+      }
+      if (mounted) setState(() => _taggedPosts = items);
+    } catch (_) {
+      // Tags are a secondary tab; a failed read must not break the profile.
+      if (mounted) setState(() => _taggedPosts = []);
+    }
+  }
+
   Widget build(BuildContext context) {
     final isGuest = GuestMode.isGuestMode || SupabaseService().currentUser == null;
     return Scaffold(
@@ -419,6 +458,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                           Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
                           Tab(icon: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24)),
                           Tab(icon: SvgPicture.asset('assets/icons/heart.svg', width: 24, height: 24)),
+                          Tab(icon: SvgPicture.asset('assets/icons/tag.svg', width: 24, height: 24)),
                         ],
                       ),
                     ),
@@ -431,6 +471,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                     _buildReelsGrid(),
                     _buildSavedGrid(),
                     _buildLikedGrid(),
+                    _buildTaggedGrid(),
                   ],
                 ),
               ),
@@ -636,6 +677,32 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTaggedGrid() {
+    if (_taggedPosts.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Posts you are tagged in will appear here',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: SparrowColors.textSecondary),
+          ),
+        ),
+      );
+    }
+    return GridView.builder(
+      padding: const EdgeInsets.all(2),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 2,
+        mainAxisSpacing: 2,
+        childAspectRatio: 1,
+      ),
+      itemCount: _taggedPosts.length,
+      itemBuilder: (context, index) => _buildGridItem(_taggedPosts[index]),
     );
   }
 
