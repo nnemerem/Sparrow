@@ -993,7 +993,7 @@ class _SearchScreenState extends State<SearchScreen> {
   /// query, so a discovery search can be shared or revisited by URL.
   Widget _buildResultPageLink() {
     final query = _searchController.text.trim();
-    final String? path;
+    final String path;
     final String label;
     if (query.length < 2 || _discoveryTab == 'Audio') {
       return const SizedBox.shrink();

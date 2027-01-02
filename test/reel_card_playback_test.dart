@@ -81,22 +81,24 @@ Widget host(Widget child) => MaterialApp(
     );
 
 /// Host with a router, for tests that follow a music chip to its destination.
-Widget routedHost(Widget child) => GoRouter(
-      initialLocation: '/reels',
-      routes: [
-        GoRoute(
-          path: '/reels',
-          builder: (context, state) => Scaffold(
-            body: SizedBox(width: 400, height: 800, child: child),
+Widget routedHost(Widget child) => MaterialApp.router(
+      routerConfig: GoRouter(
+        initialLocation: '/reels',
+        routes: [
+          GoRoute(
+            path: '/reels',
+            builder: (context, state) => Scaffold(
+              body: SizedBox(width: 400, height: 800, child: child),
+            ),
           ),
-        ),
-        GoRoute(
-          path: '/search/audio/:audioId',
-          builder: (context, state) => Scaffold(
-            body: Text('audio:${state.pathParameters['audioId']}'),
+          GoRoute(
+            path: '/search/audio/:audioId',
+            builder: (context, state) => Scaffold(
+              body: Text('audio:${state.pathParameters['audioId']}'),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
 
 void main() {
