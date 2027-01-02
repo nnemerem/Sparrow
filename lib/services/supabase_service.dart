@@ -7,6 +7,7 @@ import 'package:sparrow/core/utils/creator_analytics.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/utils/for_you_post_mapper.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/services/media_service.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 
@@ -2451,45 +2452,302 @@ class SupabaseService {
     return response;
   }
 
-  /// Update group conversation metadata (name, avatar).
-  /// Only the group owner can update.
-  Future<void> updateGroupConversation({
-    required String conversationId,
-    String? name,
-    String? avatarUrl,
-  }) async {
-    final currentUserId = currentUser!.id;
-    final updates = <String, dynamic>{'updated_at': DateTime.now().toIso8601String()};
-    if (name != null) updates['group_name'] = name;
-    if (avatarUrl != null) updates['group_avatar_url'] = avatarUrl;
+  /// Load a group's participants with their roles, owner first.
+  Future<List<Map<String, dynamic>>> getGroupMembers(
+    String conversationId,
+  ) async {
+    final response = await client
+        .from(SparrowConstants.tableConversationParticipants)
+        .select('''
+          user_id,
+          member_role,
+          created_at,
+          profiles:user_id (id, username, display_name, avatar_url)
+        ''')
+        .eq('conversation_id', conversationId)
+        .order('created_at', ascending: true);
 
-    await client.from(SparrowConstants.tableConversations).update(updates)
-        .eq('id', conversationId)
-        .eq('group_owner_id', currentUserId);
+    final members = List<Map<String, dynamic>>.from(response as List);
+    members.sort(compareGroupMembers);
+    return members;
   }
 
-  /// Add participants to a group conversation. Only the group owner can add.
-  Future<void> addGroupParticipants({
+  /// Update group conversation metadata (name, avatar) through the
+  /// owner/admin RPC.
+  Future<void> updateGroupConversation({
+    required String conversationId,
+    required String name,
+    String? avatarUrl,
+  }) async {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty || trimmedName.length > 80) {
+      throw ArgumentError('Group names must contain 1–80 characters.');
+    }
+    if (avatarUrl != null && avatarUrl.length > 2048) {
+      throw ArgumentError('Group avatar URL is too long.');
+    }
+    await client.rpc('update_sparrow_group_details', params: {
+      'p_conversation_id': conversationId,
+      'p_name': trimmedName,
+      'p_avatar_url': avatarUrl,
+    });
+  }
+
+  /// Add participants to a group (owner or admin). Returns how many new rows
+  /// were created; the RPC ignores members who are already in the group.
+  Future<int> addGroupParticipants({
     required String conversationId,
     required List<String> participantIds,
   }) async {
-    await client.from(SparrowConstants.tableConversationParticipants).insert(
-      participantIds.map((uid) => {
-        'conversation_id': conversationId,
-        'user_id': uid,
-        'created_at': DateTime.now().toIso8601String(),
-      }).toList(),
+    final distinct = participantIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (distinct.isEmpty || distinct.length > 100) {
+      throw ArgumentError('Provide between 1 and 100 distinct participant IDs.');
+    }
+    final response = await client.rpc(
+      'add_sparrow_group_participants',
+      params: {
+        'p_conversation_id': conversationId,
+        'p_user_ids': distinct,
+      },
     );
+    if (response is! int) {
+      throw StateError('The group participant RPC returned an invalid count.');
+    }
+    return response;
   }
 
-  /// Remove a participant from a group conversation.
+  /// Remove a participant. Owners and admins may remove members; any
+  /// participant may remove themselves to leave the group.
   Future<void> removeGroupParticipant({
     required String conversationId,
     required String userId,
   }) async {
-    await client.from(SparrowConstants.tableConversationParticipants).delete()
-        .eq('conversation_id', conversationId)
-        .eq('user_id', userId);
+    await client.rpc('remove_sparrow_group_participant', params: {
+      'p_conversation_id': conversationId,
+      'p_user_id': userId,
+    });
+  }
+
+  /// Leave a group conversation. When the owner leaves, the RPC transfers
+  /// ownership to the earliest admin (or earliest member) first.
+  Future<void> leaveGroupConversation(String conversationId) async {
+    final userId = currentUser?.id;
+    if (userId == null) {
+      throw StateError('Sign in to leave a group conversation.');
+    }
+    await removeGroupParticipant(
+      conversationId: conversationId,
+      userId: userId,
+    );
+  }
+
+  /// Promote a member to admin or demote an admin to member (owner only).
+  Future<void> setGroupMemberRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) async {
+    if (role != groupRoleAdmin && role != groupRoleMember) {
+      throw ArgumentError('Roles must be admin or member.');
+    }
+    await client.rpc('set_sparrow_group_role', params: {
+      'p_conversation_id': conversationId,
+      'p_user_id': userId,
+      'p_role': role,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Conversations — message requests
+  // ---------------------------------------------------------------------------
+
+  /// Accept a pending message request so the conversation moves to the inbox.
+  Future<void> acceptMessageRequest(String conversationId) async {
+    await client.rpc('accept_sparrow_message_request', params: {
+      'p_conversation_id': conversationId,
+    });
+  }
+
+  /// Delete a pending message request. The recipient leaves the conversation;
+  /// the sender keeps their copy and a later message starts a new request.
+  Future<void> deleteMessageRequest(String conversationId) async {
+    await client.rpc('delete_sparrow_message_request', params: {
+      'p_conversation_id': conversationId,
+    });
+  }
+
+  /// Pin or unpin a conversation for the signed-in user only.
+  Future<void> setConversationPinned(String conversationId, bool pinned) async {
+    await client.rpc('set_sparrow_conversation_pin', params: {
+      'p_conversation_id': conversationId,
+      'p_pinned': pinned,
+    });
+  }
+
+  /// Highlights belonging to [userId], newest first, with the cover story.
+  Future<List<Map<String, dynamic>>> fetchHighlights(String userId) async {
+    final response = await client
+        .from('story_highlights')
+        .select('''
+          *,
+          cover:cover_story_id (id, media_url, thumbnail_url, media_type)
+        ''')
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Stories inside a highlight, in highlight order.
+  Future<List<Map<String, dynamic>>> fetchHighlightStories(String highlightId) async {
+    final response = await client
+        .from('highlight_stories')
+        .select('''
+          position,
+          story:story_id (*)
+        ''')
+        .eq('highlight_id', highlightId)
+        .order('position', ascending: true);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Stories the signed-in user can highlight (their own, newest first).
+  Future<List<Map<String, dynamic>>> fetchOwnHighlightableStories() async {
+    final currentUserId = currentUser?.id;
+    if (currentUserId == null) return [];
+    final response = await client
+        .from(SparrowConstants.tableStories)
+        .select('id, media_url, thumbnail_url, media_type, caption, created_at')
+        .eq('user_id', currentUserId)
+        .order('created_at', ascending: false)
+        .limit(60);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Create a highlight titled [title] containing [storyIds]; returns its id.
+  Future<String> createHighlight(String title, List<String> storyIds) async {
+    final response = await client.rpc('create_sparrow_highlight', params: {
+      'p_title': title,
+      'p_story_ids': storyIds,
+    });
+    return '$response';
+  }
+
+  /// Append stories to a highlight; returns how many were added.
+  Future<int> addHighlightStories(String highlightId, List<String> storyIds) async {
+    final response = await client.rpc('add_sparrow_highlight_stories', params: {
+      'p_highlight_id': highlightId,
+      'p_story_ids': storyIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
+  }
+
+  Future<void> removeHighlightStory(String highlightId, String storyId) async {
+    await client.rpc('remove_sparrow_highlight_story', params: {
+      'p_highlight_id': highlightId,
+      'p_story_id': storyId,
+    });
+  }
+
+  Future<void> setHighlightCover(String highlightId, String storyId) async {
+    await client.rpc('set_sparrow_highlight_cover', params: {
+      'p_highlight_id': highlightId,
+      'p_story_id': storyId,
+    });
+  }
+
+  Future<void> renameHighlight(String highlightId, String title) async {
+    await client.rpc('rename_sparrow_highlight', params: {
+      'p_highlight_id': highlightId,
+      'p_title': title,
+    });
+  }
+
+  Future<void> deleteHighlight(String highlightId) async {
+    await client.rpc('delete_sparrow_highlight', params: {
+      'p_highlight_id': highlightId,
+    });
+  }
+
+  /// Replace the set of people tagged on one of your posts. Returns how many
+  /// tags were stored.
+  Future<int> setPostTags(String postId, List<String> userIds) async {
+    final response = await client.rpc('set_sparrow_post_tags', params: {
+      'p_post_id': postId,
+      'p_user_ids': userIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
+  }
+
+  /// Remove one tag: the post author, or the tagged person themselves.
+  Future<void> removePostTag(String postId, String userId) async {
+    await client.rpc('remove_sparrow_post_tag', params: {
+      'p_post_id': postId,
+      'p_user_id': userId,
+    });
+  }
+
+  /// Turn sharing of your activity status on or off for everyone else.
+  Future<void> setActivityVisibility(bool visible) async {
+    await client.rpc('set_sparrow_activity_visibility', params: {
+      'p_visible': visible,
+    });
+  }
+
+  /// Record that the signed-in user is active right now.
+  Future<void> touchActivity() async {
+    await client.rpc('touch_sparrow_activity');
+  }
+
+  /// Last-seen timestamps for [userIds], keyed by user id. Users who opted out
+  /// are absent, and your own row is always included.
+  Future<Map<String, String>> fetchActivity(List<String> userIds) async {
+    if (userIds.isEmpty) return {};
+    final response = await client.rpc('get_sparrow_activity', params: {
+      'p_user_ids': userIds,
+    });
+    final result = <String, String>{};
+    for (final row in response as List) {
+      if (row is! Map) continue;
+      final id = row['user_id'];
+      final lastSeen = row['last_seen'];
+      if (id is String && lastSeen is String) {
+        result[id] = lastSeen;
+      }
+    }
+    return result;
+  }
+
+  /// Whether the signed-in user shares their activity status. Null when there
+  /// is no stored row yet, which means the default (visible).
+  Future<bool?> fetchOwnActivityVisibility() async {
+    final currentUserId = currentUser?.id;
+    if (currentUserId == null) return null;
+    final response = await client.rpc('get_sparrow_activity', params: {
+      'p_user_ids': [currentUserId],
+    });
+    for (final row in response as List) {
+      if (row is Map && row['user_id'] == currentUserId) {
+        return row['show_activity'] == true;
+      }
+    }
+    return null;
+  }
+
+  /// Copy a text message into other conversations the caller participates in.
+  /// Returns how many conversations received a copy.
+  Future<int> forwardMessage(
+    String messageId,
+    List<String> conversationIds,
+  ) async {
+    final response = await client.rpc('forward_sparrow_message', params: {
+      'p_message_id': messageId,
+      'p_destination_conversation_ids': conversationIds,
+    });
+    return response is int ? response : int.tryParse('$response') ?? 0;
   }
 
   // ---------------------------------------------------------------------------

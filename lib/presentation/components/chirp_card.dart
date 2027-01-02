@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/social_feed_format.dart';
 import 'package:sparrow/presentation/components/animated_action_button.dart';
@@ -43,6 +44,8 @@ class ChirpCard extends StatelessWidget {
   });
 
   String get _chirpId => chirp['id']?.toString() ?? '';
+
+  List<TaggedPerson> get _taggedPeople => taggedPeople(chirp);
 
   @override
   Widget build(BuildContext context) {
@@ -94,8 +97,47 @@ class ChirpCard extends StatelessWidget {
               caption: caption,
               onUsernameTap: () => _openProfile(context, profile),
             ),
+          if (_taggedPeople.isNotEmpty) _buildTaggedLine(context),
           if (commentsCount > 0) _buildCommentsPreview(context, commentsCount),
           if (createdAt != null) _buildTimestamp(context, createdAt),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaggedLine(BuildContext context) {
+    final people = taggedPeople(chirp);
+    if (people.isEmpty) return const SizedBox.shrink();
+    final visible = people.take(2).toList();
+    final remaining = people.length - visible.length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text(
+            'with',
+            style: TextStyle(color: SparrowColors.textSecondary, fontSize: 13),
+          ),
+          for (final person in visible)
+            GestureDetector(
+              onTap: () => context.push('/user/${person.username}'),
+              child: Text(
+                '@${person.username}',
+                style: const TextStyle(
+                  color: SparrowColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          if (remaining > 0)
+            Text(
+              'and $remaining other${remaining == 1 ? '' : 's'}',
+              style: const TextStyle(color: SparrowColors.textSecondary, fontSize: 13),
+            ),
         ],
       ),
     );

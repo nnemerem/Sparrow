@@ -66,4 +66,38 @@ void main() {
       isEmpty,
     );
   });
+
+  test('uses the group name for group conversations', () {
+    final group = {
+      'id': 'g1',
+      'is_group': true,
+      'group_name': '  Weekend plans  ',
+      'participants': [
+        {'user_id': 'me', 'profiles': {'username': 'me'}},
+        {
+          'user_id': 'u1',
+          'profiles': {'username': 'mira', 'display_name': 'Mira Khan'},
+        },
+      ],
+    };
+    expect(conversationDisplayName(group, currentUserId: 'me'), 'Weekend plans');
+    expect(
+      filterConversations([group], currentUserId: 'me', query: 'WEEKEND')
+          .single['id'],
+      'g1',
+    );
+    // A blank group name falls back to the other participant.
+    expect(
+      conversationDisplayName({...group, 'group_name': '   '}, currentUserId: 'me'),
+      'Mira Khan',
+    );
+    // A nameless group with no readable participants is still Unknown.
+    expect(
+      conversationDisplayName(
+        {'id': 'g2', 'is_group': true, 'participants': <dynamic>[]},
+        currentUserId: 'me',
+      ),
+      'Unknown',
+    );
+  });
 }

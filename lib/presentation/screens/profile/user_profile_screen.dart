@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/presentation/components/highlight_strip.dart';
+import 'package:sparrow/presentation/components/highlight_viewer.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/conversation_service.dart';
@@ -29,6 +31,8 @@ class _UserProfileScreenState extends State<UserProfileScreen>
   late TabController _tabController;
   Map<String, dynamic>? _profile;
   List<Map<String, dynamic>> _chirps = [];
+  List<Map<String, dynamic>> _taggedPosts = [];
+  List<Map<String, dynamic>> _highlights = [];
   List<Map<String, dynamic>> _reels = [];
   bool _isLoading = true;
   int _postsCount = 0;
@@ -45,7 +49,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _loadProfile();
   }
 
@@ -85,12 +89,66 @@ class _UserProfileScreenState extends State<UserProfileScreen>
           _followRequested = followStatus == 'requested';
           _isLoading = false;
         });
-        await Future.wait([_loadPosts(), _loadReels()]);
+        await Future.wait([
+          _loadPosts(),
+          _loadReels(),
+          _loadTaggedPosts(),
+          _loadHighlights(),
+        ]);
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  Future<void> _loadHighlights() async {
+    final profileId = _profile?['id'] as String?;
+    if (profileId == null) return;
+    try {
+      final highlights = await SupabaseService().fetchHighlights(profileId);
+      if (mounted) setState(() => _highlights = highlights);
+    } catch (_) {
+      // A private account or a failed read leaves the strip empty.
+      if (mounted) setState(() => _highlights = []);
+    }
+  }
+
+  Future<void> _loadTaggedPosts() async {
+    if (_profile == null) return;
+    final profileId = _profile!['id'] as String?;
+    if (profileId == null) return;
+    try {
+      final response = await SupabaseService()
+          .client
+          .from('post_tags')
+          .select('''
+            created_at,
+            posts:post_id (
+              *,
+              profiles:user_id (id, username, display_name, avatar_url),
+              flutters:post_likes (count),
+              comments:post_comments (count)
+            )
+          ''')
+          .eq('user_id', profileId)
+          .order('created_at', ascending: false)
+          .limit(60);
+      final items = <Map<String, dynamic>>[];
+      for (final row in List<Map<String, dynamic>>.from(response)) {
+        final post = row['posts'];
+        if (post is Map) {
+          items.add({
+            ...Map<String, dynamic>.from(post),
+            '_taggedAt': row['created_at'],
+          });
+        }
+      }
+      if (mounted) setState(() => _taggedPosts = items);
+    } catch (_) {
+      // A private account or a failed read leaves the tab empty, not broken.
+      if (mounted) setState(() => _taggedPosts = []);
     }
   }
 
@@ -258,6 +316,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                       SliverToBoxAdapter(child: _buildProfileHeader()),
                       SliverToBoxAdapter(child: _buildBio()),
                       SliverToBoxAdapter(child: _buildActionButtons()),
+                      SliverToBoxAdapter(child: _buildHighlightsStrip()),
                   SliverPersistentHeader(
                     pinned: true,
                     delegate: _SliverTabBarDelegate(
@@ -272,6 +331,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                           Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24)),
                           Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24)),
                           const Tab(icon: Icon(Icons.star_outline_rounded)),
+                          Tab(icon: SvgPicture.asset('assets/icons/tag.svg', width: 24, height: 24)),
                         ],
                       ),
                     ),
@@ -286,6 +346,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                           profileId: _profile!['id'] as String,
                           isOwnProfile: _isOwnProfile,
                         ),
+                        _buildTaggedGrid(),
                       ],
                     ),
                   ),
@@ -489,6 +550,49 @@ class _UserProfileScreenState extends State<UserProfileScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHighlightsStrip() {
+    if (_highlights.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: HighlightStrip(
+        highlights: _highlights,
+        currentUserId: SupabaseService().currentUser?.id,
+        onOpen: (highlight) => openHighlightViewer(
+          context,
+          highlight: highlight,
+          ownerId: highlight['user_id']?.toString() ?? '',
+          profile: _profile,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaggedGrid() {
+    if (_taggedPosts.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No tagged posts yet',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: SparrowColors.textSecondary),
+          ),
+        ),
+      );
+    }
+    return GridView.builder(
+      padding: const EdgeInsets.all(2),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 2,
+        mainAxisSpacing: 2,
+        childAspectRatio: 1,
+      ),
+      itemCount: _taggedPosts.length,
+      itemBuilder: (context, index) => _buildGridItem(_taggedPosts[index]),
     );
   }
 

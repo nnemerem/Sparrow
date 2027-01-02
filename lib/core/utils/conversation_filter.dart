@@ -1,9 +1,19 @@
+import 'package:sparrow/core/utils/group_conversation.dart';
+
 typedef ConversationMap = Map<String, dynamic>;
 
 String conversationDisplayName(
   ConversationMap conversation, {
   required String? currentUserId,
 }) {
+  // Groups are named by the group, not by whichever member happens to be
+  // listed first.
+  if (isGroupConversation(conversation)) {
+    final groupName = conversation['group_name'];
+    if (groupName is String && groupName.trim().isNotEmpty) {
+      return groupName.trim();
+    }
+  }
   final participants = conversation['participants'];
   if (participants is! List) return 'Unknown';
   for (final participant in participants) {

@@ -201,7 +201,8 @@ class _SearchScreenState extends State<SearchScreen> {
               *,
               profiles:user_id (id, username, display_name, avatar_url),
               flutters:post_likes (count),
-              comments:post_comments (count)
+              comments:post_comments (count),
+              post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
             ''')
             .ilike('caption', '%$trimmed%')
             .limit(20),
