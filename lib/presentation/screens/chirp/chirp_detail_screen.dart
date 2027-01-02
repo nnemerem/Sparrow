@@ -1638,6 +1638,14 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 },
               ),
               ListTile(
+                leading: const SparrowIcon('plus_circle', color: SparrowColors.textPrimary),
+                title: const Text('Add to your story'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  _shareToStory();
+                },
+              ),
+              ListTile(
                 leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Report'),
                 onTap: () {
@@ -1695,6 +1703,33 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
   }
 
   // ---------------------------------------------------------------------------
+  /// Adds this post to the caller's story (best effort).
+  Future<void> _shareToStory() async {
+    try {
+      final storyId = await SupabaseService().sharePostToStory(widget.chirpId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            storyId == null
+                ? 'That post is already in your story.'
+                : 'Added to your story for 24 hours.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Could not add this post to your story. Try again.'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   // Add to collection
   // ---------------------------------------------------------------------------
 
