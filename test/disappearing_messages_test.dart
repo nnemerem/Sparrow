@@ -53,25 +53,25 @@ void main() {
     test('minutes, hours and days are chosen by remaining time', () {
       expect(
         disappearingCountdown(
-          DateTime.now().add(const Duration(seconds: 20)).toIso8601String(),
+          DateTime.now().add(const Duration(seconds: 30)).toIso8601String(),
         ),
         'expires in <1m',
       );
       expect(
         disappearingCountdown(
-          DateTime.now().add(const Duration(minutes: 12)).toIso8601String(),
+          DateTime.now().add(const Duration(minutes: 12, seconds: 30)).toIso8601String(),
         ),
         'expires in 12m',
       );
       expect(
         disappearingCountdown(
-          DateTime.now().add(const Duration(hours: 5)).toIso8601String(),
+          DateTime.now().add(const Duration(hours: 5, minutes: 30)).toIso8601String(),
         ),
         'expires in 5h',
       );
       expect(
         disappearingCountdown(
-          DateTime.now().add(const Duration(days: 3)).toIso8601String(),
+          DateTime.now().add(const Duration(days: 3, hours: 12)).toIso8601String(),
         ),
         'expires in 3d',
       );
