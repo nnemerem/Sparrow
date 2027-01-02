@@ -2588,6 +2588,30 @@ class SupabaseService {
     });
   }
 
+  /// Adds [postId] to the caller's story. Returns the new story id, or null
+  /// when the post has no media or is already in the caller's story.
+  Future<String?> sharePostToStory(
+    String postId, {
+    String caption = '',
+    bool closeFriendsOnly = false,
+  }) async {
+    final response = await client.rpc(
+      'share_sparrow_post_to_story',
+      params: {
+        'p_post_id': postId,
+        'p_caption': caption,
+        'p_audience': closeFriendsOnly ? 'close_friends' : 'everyone',
+      },
+    );
+    final value = response is List ? response.first : response;
+    if (value is Map && value['share_sparrow_post_to_story'] is String) {
+      return value['share_sparrow_post_to_story'] as String;
+    }
+    if (value is String) return value;
+    if (value is Map && value['result'] is String) return value['result'] as String;
+    return null;
+  }
+
   /// Stores the resolved @-mentions of [storyId], replacing the previous set.
   Future<int> setStoryMentions(String storyId, List<String> userIds) async {
     final response = await client.rpc(

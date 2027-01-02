@@ -743,7 +743,8 @@ class _StoryViewerState extends State<StoryViewer>
               ),
             ),
 
-            if (_storyCaption(currentStory).isNotEmpty)
+            if (_storyCaption(currentStory).isNotEmpty ||
+                currentStory['shared_from_post_id'] != null)
               Positioned(
                 bottom: 156,
                 left: 16,
@@ -855,37 +856,76 @@ class _StoryViewerState extends State<StoryViewer>
     return caption.trim();
   }
 
-  /// Caption with tappable @mentions.
+  /// Caption with tappable @mentions, plus the "shared post" attribution.
   Widget _buildStoryCaption(Map<String, dynamic> story) {
     final segments = storyMentionSegments(_storyCaption(story));
-    if (segments.isEmpty) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text.rich(
-        TextSpan(
-          style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35),
-          children: [
-            for (final segment in segments)
-              if (segment.isMention)
-                TextSpan(
-                  text: segment.text,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+    final sharedPostId = story['shared_from_post_id']?.toString();
+    if (segments.isEmpty && sharedPostId == null) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (sharedPostId != null)
+          GestureDetector(
+            onTap: () => context.push(
+              '${SparrowConstants.routeFeed}/chirp/$sharedPostId',
+            ),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SparrowIcon('grid', size: 14, color: Colors.white),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Shared post',
+                    style: TextStyle(color: Colors.white, fontSize: 12),
                   ),
-                  recognizer: TapGestureRecognizer()
-                    ..onTap = () => _openMentionedProfile(segment.username!),
-                )
-              else
-                TextSpan(text: segment.text),
-          ],
-        ),
-      ),
+                ],
+              ),
+            ),
+          ),
+        if (segments.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text.rich(
+              TextSpan(
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  height: 1.35,
+                ),
+                children: [
+                  for (final segment in segments)
+                    if (segment.isMention)
+                      TextSpan(
+                        text: segment.text,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        recognizer: TapGestureRecognizer()
+                          ..onTap = () => _openMentionedProfile(segment.username!),
+                      )
+                    else
+                      TextSpan(text: segment.text),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 

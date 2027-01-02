@@ -38,6 +38,8 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
   List<Map<String, dynamic>> _drafts = [];
   final List<TaggedPerson> _taggedPeople = [];
   String _audience = postAudiencePublic;
+  bool _shareToStory = false;
+  bool _storyCloseFriends = false;
   final ImagePicker _picker = ImagePicker();
   Timer? _draftSaveTimer;
   bool _suspendAutoSave = false;
@@ -453,6 +455,22 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
         }
       }
 
+      // Cross-posting is best effort: the post is already live, so a failure
+      // must not delete it or block the composer from closing.
+      var storyShared = false;
+      if (_shareToStory) {
+        try {
+          final storyId = await SupabaseService().sharePostToStory(
+            postId,
+            caption: _captionController.text.trim(),
+            closeFriendsOnly: _storyCloseFriends,
+          );
+          storyShared = storyId != null;
+        } catch (_) {
+          storyShared = false;
+        }
+      }
+
       final publishedDraftId = _activeDraftId;
       if (publishedDraftId != null) {
         await ChirpDraftService.instance.deleteDraft(publishedDraftId);
@@ -465,7 +483,9 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
           SnackBar(
             content: Text(
               tagsSaved
-                  ? 'Chirp shared successfully!'
+                  ? (_shareToStory && storyShared
+                      ? 'Chirp shared and added to your story!'
+                      : 'Chirp shared successfully!')
                   : 'Chirp shared, but the tags could not be saved. Edit the post to tag people.',
             ),
             behavior: SnackBarBehavior.floating,
@@ -734,6 +754,54 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
                       onChanged: (next) => setState(() => _audience = next),
                     ),
                   ),
+                  const SizedBox(height: 8),
+
+                  if (_selectedFiles.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SwitchListTile(
+                            value: _shareToStory,
+                            onChanged: _isPosting
+                                ? null
+                                : (value) => setState(() => _shareToStory = value),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                              'Also add to your story',
+                              style: TextStyle(fontSize: 16),
+                            ),
+                            subtitle: const Text(
+                              'Your story keeps the first photo or video for 24 hours.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          if (_shareToStory)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 16),
+                              child: Row(
+                                children: [
+                                  const Text(
+                                    'Close friends only',
+                                    style: TextStyle(fontSize: 14),
+                                  ),
+                                  const Spacer(),
+                                  Switch(
+                                    value: _storyCloseFriends,
+                                    onChanged: _isPosting
+                                        ? null
+                                        : (value) => setState(
+                                            () => _storyCloseFriends = value,
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 8),
 
                   // Hashtag suggestions
