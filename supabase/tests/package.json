@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node owner_story_analytics_test.mjs && node conversation_write_api_test.mjs && node for_you_pagination_test.mjs && node private_media_storage_test.mjs && node audio_library_test.mjs && node group_roles_test.mjs && node message_requests_test.mjs && node pinned_conversations_test.mjs && node forwarded_messages_test.mjs && node activity_status_test.mjs && node post_tags_test.mjs && node story_highlights_test.mjs && node post_audience_test.mjs"
+    "test": "node owner_story_analytics_test.mjs && node conversation_write_api_test.mjs && node for_you_pagination_test.mjs && node private_media_storage_test.mjs && node audio_library_test.mjs && node group_roles_test.mjs && node message_requests_test.mjs && node pinned_conversations_test.mjs && node forwarded_messages_test.mjs && node activity_status_test.mjs && node post_tags_test.mjs && node story_highlights_test.mjs && node post_audience_test.mjs && node disappearing_messages_test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4"
