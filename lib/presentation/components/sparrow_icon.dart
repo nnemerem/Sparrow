@@ -43,9 +43,12 @@ class SparrowIcon extends StatelessWidget {
   /// Directory holding the icon set.
   static const String assetPrefix = 'assets/icons/';
 
-  /// Full asset path for [name], adding the `.svg` suffix when missing.
-  static String asset(String name) =>
-      '$assetPrefix${name.endsWith(".svg") ? name : "$name.svg"}';
+  /// Full asset path for [name]. Accepts a bare icon name (`heart`), a bare
+  /// file (`heart.svg`) or a full asset path, so nesting the call is safe.
+  static String asset(String name) {
+    final base = name.startsWith('assets/') ? name : '$assetPrefix$name';
+    return base.endsWith('.svg') ? base : '$base.svg';
+  }
 
   /// Normalises an asset path (`assets/icons/heart.svg` or `heart`).
   static String nameFromAsset(String pathOrName) =>
