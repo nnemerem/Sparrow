@@ -19,6 +19,7 @@ import 'package:sparrow/features/audio/audio_catalog_store.dart';
 import 'package:sparrow/features/audio/widgets/community_sound_picker.dart';
 import 'package:sparrow/features/editor/audio_player_widget.dart';
 import 'package:sparrow/services/audio_api_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CreateReelScreen extends StatefulWidget {
   const CreateReelScreen({super.key});
@@ -774,7 +775,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                     IconButton(
                       tooltip: 'Remove cover image',
                       onPressed: _isPosting ? null : () => setState(() => _selectedCover = null),
-                      icon: const Icon(Icons.close, color: Colors.white),
+                      icon: const SparrowIcon('close', color: Colors.white),
                     ),
                 ],
               ),
@@ -908,7 +909,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: ListTile(
-                    leading: const Icon(Icons.music_note),
+                    leading: const SparrowIcon('music'),
                     title: Text(
                       _selectedSound!.asset.title,
                       maxLines: 1,
@@ -924,7 +925,7 @@ class _CreateReelScreenState extends State<CreateReelScreen>
                     trailing: IconButton(
                       tooltip: 'Remove selected sound',
                       onPressed: _isPosting || _publishedReelId != null ? null : _removeSound,
-                      icon: const Icon(Icons.close),
+                      icon: const SparrowIcon('close'),
                     ),
                   ),
                 ),

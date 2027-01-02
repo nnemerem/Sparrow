@@ -17,6 +17,7 @@ import 'package:sparrow/presentation/components/animated_action_button.dart';
 import 'package:sparrow/presentation/components/double_tap_flutter_burst.dart';
 import 'package:sparrow/presentation/components/flutters_list_sheet.dart';
 import 'package:sparrow/services/media_video_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 typedef FlutterCallback = void Function(String chirpId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String chirpId);
@@ -116,7 +117,7 @@ class ChirpCard extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.lock_outline, size: 14, color: SparrowColors.textTertiary),
+          const SparrowIcon('lock', size: 14, color: SparrowColors.textTertiary),
           const SizedBox(width: 6),
           Text(
             label,

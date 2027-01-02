@@ -5,6 +5,7 @@ import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class TypingIndicatorSettingsScreen extends StatefulWidget {
   const TypingIndicatorSettingsScreen({super.key});
@@ -168,7 +169,7 @@ class _TypingIndicatorSettingsScreenState
                         scale: _animation == 'pulse'
                             ? 0.9 + (_previewController.value * 0.12)
                             : 1,
-                        child: Icon(Icons.more_horiz, color: _indicatorColor, size: 28),
+                        child: SparrowIcon('more_horiz', color: _indicatorColor, size: 28),
                       ),
                     ),
                   ),

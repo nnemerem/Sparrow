@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CustomEmote {
   final String id;
@@ -246,7 +247,7 @@ class _CustomEmotePickerSheetState extends State<_CustomEmotePickerSheet> {
                   IconButton(
                     tooltip: 'Close emote picker',
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, color: SparrowColors.textPrimary),
+                    icon: const SparrowIcon('close', color: SparrowColors.textPrimary),
                   ),
                 ],
               ),
@@ -258,7 +259,7 @@ class _CustomEmotePickerSheetState extends State<_CustomEmotePickerSheet> {
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   hintText: 'Find an emote',
-                  prefixIcon: const Icon(Icons.search),
+                  prefixIcon: const SparrowIcon('search'),
                   filled: true,
                   fillColor: SparrowColors.surfaceVariant,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),

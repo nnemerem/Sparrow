@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Moderator-only queue backed by reports and content_flags in Supabase.
 class ModerationQueueScreen extends StatefulWidget {
@@ -580,7 +581,7 @@ class _FlagTile extends StatelessWidget {
               )
             : IconButton(
                 tooltip: 'Resolve flag',
-                icon: const Icon(Icons.check, color: SparrowColors.success),
+                icon: const SparrowIcon('check', color: SparrowColors.success),
                 onPressed: onResolve,
               ),
       ),

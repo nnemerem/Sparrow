@@ -16,6 +16,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/services/chirp_draft_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CreateChirpScreen extends StatefulWidget {
   const CreateChirpScreen({super.key});
@@ -340,7 +341,7 @@ class _CreateChirpScreenState extends State<CreateChirpScreen> {
                       },
                       trailing: IconButton(
                         tooltip: 'Delete draft',
-                        icon: const Icon(Icons.delete_outline),
+                        icon: const SparrowIcon('delete'),
                         onPressed: () async {
                           if (!await _confirmDeleteDraft()) return;
                           await ChirpDraftService.instance.deleteDraft(id);
@@ -903,7 +904,7 @@ class _MediaPreviewItemState extends State<_MediaPreviewItem> {
                   tooltip: 'Move media earlier',
                   visualDensity: VisualDensity.compact,
                   onPressed: widget.index == 0 ? null : () => widget.onMove(widget.index, -1),
-                  icon: const Icon(Icons.arrow_back, size: 16, color: Colors.white),
+                  icon: const SparrowIcon('arrow_back', size: 16, color: Colors.white),
                 ),
                 IconButton(
                   tooltip: 'Move media later',

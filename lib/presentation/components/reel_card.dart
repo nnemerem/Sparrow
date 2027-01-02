@@ -13,6 +13,7 @@ import 'package:sparrow/core/utils/reel_accessibility.dart';
 import 'package:sparrow/core/utils/reel_playback_speed.dart';
 import 'package:sparrow/core/utils/reel_watch_progress.dart';
 import 'package:sparrow/services/reel_playback_controller.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 typedef FlutterCallback = void Function(String reelId, bool currentlyFluttered);
 typedef SaveCallback = void Function(String reelId);
@@ -347,7 +348,7 @@ class _ReelCardState extends State<ReelCard> {
                       onTap: () => widget.onSearch(searchQuery),
                       child: Row(
                         children: [
-                          const Icon(Icons.search, color: Colors.white, size: 21),
+                          const SparrowIcon('search', color: Colors.white, size: 21),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
@@ -361,7 +362,7 @@ class _ReelCardState extends State<ReelCard> {
                               ),
                             ),
                           ),
-                          const Icon(Icons.chevron_right, color: Colors.white, size: 22),
+                          const SparrowIcon('chevron_right', color: Colors.white, size: 22),
                         ],
                       ),
                     ),

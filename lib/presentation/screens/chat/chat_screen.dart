@@ -24,6 +24,7 @@ import 'package:sparrow/core/utils/activity_status.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
 import 'package:sparrow/core/utils/disappearing_messages.dart';
 import 'package:sparrow/core/utils/schema_drift.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -418,7 +419,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
               if (isOwn) ...[
                 ListTile(
-                  leading: const Icon(Icons.edit, color: SparrowColors.primary),
+                  leading: const SparrowIcon('edit', color: SparrowColors.primary),
                   title: const Text('Edit', style: TextStyle(color: SparrowColors.textPrimary)),
                   onTap: () {
                     Navigator.pop(context);
@@ -426,7 +427,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.delete, color: SparrowColors.error),
+                  leading: const SparrowIcon('delete', color: SparrowColors.error),
                   title: const Text('Delete', style: TextStyle(color: SparrowColors.error)),
                   onTap: () {
                     Navigator.pop(context);
@@ -435,7 +436,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ],
               ListTile(
-                leading: const Icon(Icons.close, color: SparrowColors.textTertiary),
+                leading: const SparrowIcon('close', color: SparrowColors.textTertiary),
                 title: const Text('Cancel', style: TextStyle(color: SparrowColors.textSecondary)),
                 onTap: () => Navigator.pop(context),
               ),
@@ -1357,7 +1358,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                       GestureDetector(
                         onTap: () => setState(() => _replyTarget = null),
-                        child: const Icon(Icons.close, size: 18, color: SparrowColors.textTertiary),
+                        child: const SparrowIcon('close', size: 18, color: SparrowColors.textTertiary),
                       ),
                     ] else if (_editingMessageId != null) ...[
                       Text(
@@ -1385,7 +1386,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                       GestureDetector(
                         onTap: () => setState(() => _editingMessageId = null),
-                        child: const Icon(Icons.close, size: 18, color: SparrowColors.textTertiary),
+                        child: const SparrowIcon('close', size: 18, color: SparrowColors.textTertiary),
                       ),
                     ],
                   ],

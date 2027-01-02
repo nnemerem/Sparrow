@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class FavoriteAccountsScreen extends StatefulWidget {
   const FavoriteAccountsScreen({super.key});
@@ -123,7 +124,7 @@ class _FavoriteAccountsScreenState extends State<FavoriteAccountsScreen> {
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 hintText: 'Search people you follow',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const SparrowIcon('search'),
                 suffixIcon: _searchController.text.isEmpty
                     ? null
                     : IconButton(

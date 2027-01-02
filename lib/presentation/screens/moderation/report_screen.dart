@@ -3,6 +3,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Report content screen.
 ///
@@ -317,7 +318,7 @@ class _ReasonTile extends StatelessWidget {
                   ),
                 ),
                 child: isSelected
-                    ? const Icon(Icons.check, size: 12, color: SparrowColors.textOnPrimary)
+                    ? const SparrowIcon('check', size: 12, color: SparrowColors.textOnPrimary)
                     : null,
               ),
               const SizedBox(width: 12),

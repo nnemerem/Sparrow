@@ -16,6 +16,7 @@ import 'package:sparrow/presentation/components/followers_list_sheet.dart';
 import 'package:sparrow/presentation/components/profile_reviews_section.dart';
 import 'package:sparrow/presentation/components/sparrow_bottom_nav.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class UserProfileScreen extends StatefulWidget {
   final String username;
@@ -332,7 +333,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                         tabs: [
                           Tab(icon: SvgPicture.asset('assets/icons/grid_on.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
                           Tab(icon: SvgPicture.asset('assets/icons/video_library.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
-                          const Tab(icon: Icon(Icons.star_outline_rounded)),
+                          const Tab(icon: SparrowIcon('star')),
                           Tab(icon: SvgPicture.asset('assets/icons/tag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textSecondary, BlendMode.srcIn))),
                         ],
                       ),

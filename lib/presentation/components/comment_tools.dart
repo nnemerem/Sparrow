@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/presentation/components/animated_typing_dots.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CommentTypingIndicator extends StatelessWidget {
   const CommentTypingIndicator({super.key, required this.typers});
@@ -68,7 +69,7 @@ class RelatedCommentSearches extends StatelessWidget {
           final query = usable[index];
           return ActionChip(
             visualDensity: VisualDensity.compact,
-            avatar: const Icon(Icons.search, size: 15),
+            avatar: const SparrowIcon('search', size: 15),
             label: Text(query, maxLines: 1, overflow: TextOverflow.ellipsis),
             onPressed: () => context.go(
               '${SparrowConstants.routeSearch}?q=${Uri.encodeQueryComponent(query)}',

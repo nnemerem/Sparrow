@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Searchable picker backed by the Microsoft animated-emoji registry.
 /// The selected Unicode glyph is stored in messages, so it remains portable
@@ -95,7 +96,7 @@ class _AnimatedEmojiPickerSheetState extends State<_AnimatedEmojiPickerSheet> {
                 IconButton(
                   tooltip: 'Close emoji picker',
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close),
+                  icon: const SparrowIcon('close'),
                 ),
               ],
             ),
@@ -103,7 +104,7 @@ class _AnimatedEmojiPickerSheetState extends State<_AnimatedEmojiPickerSheet> {
               controller: _searchController,
               onChanged: (value) => setState(() => _query = value.trim()),
               decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const SparrowIcon('search'),
                 hintText: 'Search emoji',
                 suffixIcon: _query.isEmpty
                     ? null

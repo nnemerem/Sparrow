@@ -12,6 +12,7 @@ import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 import 'package:sparrow/presentation/screens/profile/story_viewers_screen.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/media_video_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class StoryRing extends StatelessWidget {
   final String username;
@@ -1116,7 +1117,7 @@ class _StoryViewerState extends State<StoryViewer>
                         }
                       }
                     },
-                    icon: const Icon(Icons.send),
+                    icon: const SparrowIcon('send'),
                     label: const Text('Send answer'),
                   ),
                 ),
@@ -1657,7 +1658,7 @@ class _PollOverlayState extends State<_PollOverlay> {
                         ),
                       ),
                       child: isSelected
-                          ? const Icon(Icons.check, size: 12, color: Colors.white)
+                          ? const SparrowIcon('check', size: 12, color: Colors.white)
                           : null,
                     ),
                     const SizedBox(width: 10),

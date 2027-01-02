@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 import 'package:flutter/material.dart';
 
@@ -124,7 +125,7 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: 'Search sound title or file name',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const SparrowIcon('search'),
                 suffixIcon: _searchController.text.isEmpty
                     ? null
                     : IconButton(
@@ -183,7 +184,7 @@ class _CommunitySoundPickerSheetState extends State<CommunitySoundPickerSheet> {
                 onPressed: _selected == null
                     ? null
                     : () => Navigator.of(context).pop(_selected),
-                icon: const Icon(Icons.add),
+                icon: const SparrowIcon('plus'),
                 label: Flexible(
                   child: Text(
                     _selected == null

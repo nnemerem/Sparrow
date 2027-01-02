@@ -3,6 +3,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Sheet for adding and removing the people tagged on one post.
 ///
@@ -186,7 +187,7 @@ class _ManageTagsSheetState extends State<ManageTagsSheet> {
                       trailing: IconButton(
                         tooltip: 'Remove tag',
                         onPressed: _isSaving ? null : () => _remove(tag.id),
-                        icon: const Icon(Icons.close, color: SparrowColors.textSecondary),
+                        icon: const SparrowIcon('close', color: SparrowColors.textSecondary),
                       ),
                     );
                   },
@@ -201,7 +202,7 @@ class _ManageTagsSheetState extends State<ManageTagsSheet> {
                 decoration: const InputDecoration(
                   hintText: 'Search people to tag',
                   hintStyle: TextStyle(color: SparrowColors.textTertiary),
-                  prefixIcon: Icon(Icons.search, color: SparrowColors.textTertiary),
+                  prefixIcon: SparrowIcon('search', color: SparrowColors.textTertiary),
                   border: OutlineInputBorder(),
                   counterText: '',
                 ),
@@ -240,7 +241,7 @@ class _ManageTagsSheetState extends State<ManageTagsSheet> {
                                 style: const TextStyle(color: SparrowColors.textTertiary),
                               ),
                               trailing: already
-                                  ? const Icon(Icons.check, color: SparrowColors.success)
+                                  ? const SparrowIcon('check', color: SparrowColors.success)
                                   : TextButton(
                                       onPressed: _isSaving ? null : () => _add(person),
                                       child: const Text('Add'),

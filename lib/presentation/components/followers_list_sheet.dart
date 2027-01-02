@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Bottom sheet listing followers or following for a profile.
 class FollowersListSheet extends StatefulWidget {
@@ -221,7 +222,7 @@ class _FollowersListSheetState extends State<FollowersListSheet> {
                     )
                   : const Icon(Icons.person_remove_alt_1_outlined),
             )
-          : const Icon(Icons.chevron_right, color: SparrowColors.textTertiary),
+          : const SparrowIcon('chevron_right', color: SparrowColors.textTertiary),
       onTap: () {
         Navigator.of(context).pop();
         context.push('/user/$username');

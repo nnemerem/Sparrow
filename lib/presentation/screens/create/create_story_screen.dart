@@ -10,6 +10,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CreateStoryScreen extends StatefulWidget {
   const CreateStoryScreen({super.key});
@@ -850,7 +851,7 @@ class _PollEditorDialogState extends State<_PollEditorDialog> {
                     if (_optionControllers.length > 2)
                       GestureDetector(
                         onTap: () => _removeOption(index),
-                        child: Icon(Icons.close, color: SparrowColors.error, size: 20),
+                        child: SparrowIcon('close', color: SparrowColors.error, size: 20),
                       ),
                   ],
                 ),
