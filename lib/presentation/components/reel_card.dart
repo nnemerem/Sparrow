@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:go_router/go_router.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 import 'package:sparrow/core/utils/reel_playback_speed.dart';
 import 'package:sparrow/core/utils/reel_watch_progress.dart';
 import 'package:sparrow/services/reel_playback_controller.dart';
@@ -146,6 +148,21 @@ class _ReelCardState extends State<ReelCard> {
     _playback.setPlaybackSpeed(
       nextReelPlaybackSpeed(_playback.playbackSpeed),
     );
+  }
+
+  /// Opens the dedicated audio result page when the Reel uses a library
+  /// asset, so its music chip lists every other Reel with the same sound.
+  /// Free-text music credits keep the simple details dialog. Playback pauses
+  /// for as long as either surface is open.
+  Future<void> _openMusic(BuildContext context, String title, String? artist) async {
+    final assetId = widget.reel['audio_asset_id'];
+    if (assetId is String && assetId.isNotEmpty) {
+      await _playback.runOverlay(
+        () => context.push(searchResultPath(SearchResultKind.audio, assetId)),
+      );
+      return;
+    }
+    await _showMusicDetails(title, artist);
   }
 
   Future<void> _showMusicDetails(String title, String? artist) async {
@@ -439,7 +456,7 @@ class _ReelCardState extends State<ReelCard> {
                     musicTitle: musicTitle,
                     musicArtist: musicArtist,
                     onTap: () => unawaited(
-                      _showMusicDetails(musicTitle, musicArtist),
+                      _openMusic(context, musicTitle, musicArtist),
                     ),
                   ),
               ],
@@ -490,26 +507,31 @@ class _ReelCardState extends State<ReelCard> {
                               ),
                             ),
                             if (musicTitle != null)
-                              Row(
-                                children: [
-                                  SvgPicture.asset(
-                                    'assets/icons/music.svg',
-                                    width: 12,
-                                    height: 12,
-                                    colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(alpha: 0.8),
-                                        fontSize: 12,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
+                              GestureDetector(
+                                onTap: () => unawaited(
+                                  _openMusic(context, musicTitle, musicArtist),
+                                ),
+                                child: Row(
+                                  children: [
+                                    SvgPicture.asset(
+                                      'assets/icons/music.svg',
+                                      width: 12,
+                                      height: 12,
+                                      colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.8),
+                                          fontSize: 12,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                           ],
                         ),

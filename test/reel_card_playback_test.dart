@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparrow/presentation/components/reel_card.dart';
 import 'package:sparrow/services/reel_playback_controller.dart';
@@ -79,6 +80,25 @@ Widget host(Widget child) => MaterialApp(
       ),
     );
 
+/// Host with a router, for tests that follow a music chip to its destination.
+Widget routedHost(Widget child) => GoRouter(
+      initialLocation: '/reels',
+      routes: [
+        GoRoute(
+          path: '/reels',
+          builder: (context, state) => Scaffold(
+            body: SizedBox(width: 400, height: 800, child: child),
+          ),
+        ),
+        GoRoute(
+          path: '/search/audio/:audioId',
+          builder: (context, state) => Scaffold(
+            body: Text('audio:${state.pathParameters['audioId']}'),
+          ),
+        ),
+      ],
+    );
+
 void main() {
   testWidgets('ReelCard wires visibility speed attachment changes and disposal',
       (tester) async {
@@ -128,11 +148,39 @@ void main() {
     expect(controller.calls.last, 'dispose');
   });
 
+  testWidgets('ReelCard music chip opens the audio result page', (tester) async {
+    final controller = RecordingPlaybackController();
+    await tester.pumpWidget(routedHost(cardFor(
+      controller,
+      musicTitle: 'Original sound',
+      musicArtist: 'Creator',
+    )));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('reel-music-button')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('audio:asset-1'), findsOneWidget);
+    // Playback stays gated for as long as the destination is open.
+    expect(controller.calls.where((call) => call == 'overlay:start'), hasLength(1));
+    expect(controller.calls, isNot(contains('overlay:end')));
+
+    Navigator.of(tester.element(find.text('audio:asset-1'))).pop();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(controller.calls.where((call) => call == 'overlay:end'), hasLength(1));
+
+    await tester.pumpWidget(host(const SizedBox()));
+    await tester.pump();
+  });
+
   testWidgets('ReelCard music info is inside the playback overlay gate',
       (tester) async {
     final controller = RecordingPlaybackController();
     await tester.pumpWidget(host(cardFor(
       controller,
+      audioAssetId: '',
       musicTitle: 'Original sound',
       musicArtist: 'Creator',
     )));

@@ -1667,6 +1667,42 @@ class SupabaseService {
     return List<Map<String, dynamic>>.from(response);
   }
 
+  /// Reels that use a specific library audio asset, newest first.
+  ///
+  /// Backs the dedicated audio result page reached from a Reel's music chip.
+  /// RLS still decides which of those reels the caller may see.
+  Future<List<Map<String, dynamic>>> searchReelsByAudioAsset(
+    String audioAssetId,
+  ) async {
+    final response = await client
+        .from(SparrowConstants.tableReels)
+        .select('''
+          *,
+          profiles:user_id (id, username, display_name, avatar_url),
+          flutters:reel_likes (count),
+          comments:reel_comments (count)
+        ''')
+        .eq('audio_asset_id', audioAssetId)
+        .order('created_at', ascending: false)
+        .limit(50);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
+  /// Metadata for the dedicated audio result page, including its owner.
+  ///
+  /// Returns null when the asset does not exist or the caller may not see it.
+  Future<Map<String, dynamic>?> getAudioAssetDetail(String audioAssetId) async {
+    final response = await client
+        .from(SparrowConstants.tableAudioAssets)
+        .select('''
+          id, title, original_name, owner_id, visibility, status,
+          profiles:owner_id (id, username, display_name, avatar_url)
+        ''')
+        .eq('id', audioAssetId)
+        .maybeSingle();
+    return response;
+  }
+
   /// Search reels by audio (music title or artist).
   Future<List<Map<String, dynamic>>> searchReelsByAudio(String query) async {
     final response = await client

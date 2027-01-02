@@ -12,8 +12,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/caption_links.dart';
 import 'package:sparrow/core/utils/post_audience.dart';
 import 'package:sparrow/core/utils/schema_drift.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/presentation/components/manage_tags_sheet.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
@@ -210,7 +212,57 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
     _commentSearchController.dispose();
     _scrollController.dispose();
     for (final c in _replyControllers.values) c.dispose();
+    _disposeCaptionRecognizers();
     super.dispose();
+  }
+
+  /// Recognizers for the tappable hashtags and mentions in the post caption.
+  /// Rebuilt with every caption and disposed before being replaced.
+  final List<TapGestureRecognizer> _captionRecognizers = [];
+
+  void _disposeCaptionRecognizers() {
+    for (final recognizer in _captionRecognizers) {
+      recognizer.dispose();
+    }
+    _captionRecognizers.clear();
+  }
+
+  /// Caption spans where `#hashtag` opens the dedicated hashtag page and
+  /// `@mention` opens the mentioned profile.
+  List<InlineSpan> _captionLinkSpans(String caption) {
+    _disposeCaptionRecognizers();
+    final spans = <InlineSpan>[];
+    for (final segment in captionSegments(caption)) {
+      switch (segment.kind) {
+        case CaptionSegmentKind.text:
+          spans.add(TextSpan(text: segment.text));
+        case CaptionSegmentKind.hashtag:
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () => context.push(
+                  searchResultPath(
+                    SearchResultKind.hashtag,
+                    normalizeHashtag(segment.value),
+                  ),
+                );
+          _captionRecognizers.add(recognizer);
+          spans.add(TextSpan(
+            text: segment.text,
+            recognizer: recognizer,
+            style: const TextStyle(color: SparrowColors.primary),
+          ));
+        case CaptionSegmentKind.mention:
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () =>
+                context.push('/user/${segment.value.toLowerCase()}');
+          _captionRecognizers.add(recognizer);
+          spans.add(TextSpan(
+            text: segment.text,
+            recognizer: recognizer,
+            style: const TextStyle(color: SparrowColors.primary),
+          ));
+      }
+    }
+    return spans;
   }
 
   /// Reads the post, dropping the people-tag embed when the deployed
@@ -1070,22 +1122,37 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                     ),
                   ),
                   if (location != null && location.isNotEmpty)
-                    Row(
-                      children: [
-                        SvgPicture.asset(
-                          'assets/icons/location.svg',
-                          width: 12,
-                          height: 12,
-                          colorFilter: ColorFilter.mode(SparrowColors.textTertiary, BlendMode.srcIn),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
+                    GestureDetector(
+                      // Tapping the place opens the dedicated location result
+                      // page instead of the profile behind it.
+                      onTap: () => context.push(
+                        searchResultPath(
+                          SearchResultKind.location,
                           location,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: SparrowColors.textSecondary,
-                          ),
                         ),
-                      ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SvgPicture.asset(
+                            'assets/icons/location.svg',
+                            width: 12,
+                            height: 12,
+                            colorFilter: ColorFilter.mode(SparrowColors.textTertiary, BlendMode.srcIn),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                color: SparrowColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
               ),
@@ -1943,7 +2010,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               text: '${profile?['username'] ?? 'Unknown'} ',
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            TextSpan(text: caption),
+            ..._captionLinkSpans(caption),
           ],
         ),
       ),

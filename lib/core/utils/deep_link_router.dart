@@ -1,4 +1,5 @@
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 
 /// Converts Sparrow custom-scheme links into in-app GoRouter paths.
 ///
@@ -18,6 +19,14 @@ String? normalizeSparrowDeepLink(Uri uri) {
       '${SparrowConstants.routeUserProfile.replaceAll(':username', Uri.encodeComponent(segments.first))}',
     'search' when segments.isEmpty => SparrowConstants.routeSearch,
     'write' when segments.isEmpty => SparrowConstants.routeCreateChirp,
+    // Result destinations mirror the in-app routes so a shared hashtag,
+    // place or audio link opens the same page.
+    'hashtag' when segments.length == 1 && segments.first.isNotEmpty =>
+      searchResultPath(SearchResultKind.hashtag, segments.first),
+    'location' when segments.length == 1 && segments.first.isNotEmpty =>
+      searchResultPath(SearchResultKind.location, segments.first),
+    'audio' when segments.length == 1 && segments.first.isNotEmpty =>
+      searchResultPath(SearchResultKind.audio, segments.first),
     _ => null,
   };
 
