@@ -17,6 +17,7 @@ import 'package:sparrow/core/utils/auth_guard.dart';
 import 'package:sparrow/presentation/components/share_sheet.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
 import 'package:sparrow/core/utils/reel_accessibility.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 import 'package:sparrow/core/utils/reel_playback_speed.dart';
 import 'package:sparrow/core/utils/comment_filter.dart';
 import 'package:sparrow/core/utils/comment_sort.dart';
@@ -825,6 +826,20 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
     }, actionName: 'share');
   }
 
+  /// Opens the dedicated audio result page when this Reel uses a library
+  /// asset, otherwise falls back to the simple music details dialog. Playback
+  /// stays paused for as long as either surface is open.
+  Future<void> _openMusic(String title, String? artist) async {
+    final assetId = _reel?['audio_asset_id'];
+    if (assetId is String && assetId.isNotEmpty) {
+      await _playback.runOverlay(
+        () => context.push(searchResultPath(SearchResultKind.audio, assetId)),
+      );
+      return;
+    }
+    await _showMusicDetails(title, artist);
+  }
+
   Future<void> _showMusicDetails(String title, String? artist) async {
     await _playback.runOverlay(
       () => showDialog<void>(
@@ -1097,7 +1112,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                       musicTitle: musicTitle,
                       musicArtist: musicArtist,
                       onTap: () => unawaited(
-                        _showMusicDetails(musicTitle, musicArtist),
+                        _openMusic(musicTitle, musicArtist),
                       ),
                     ),
                 ],
@@ -1152,26 +1167,31 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                                 ),
                               ),
                               if (musicTitle != null)
-                                Row(
-                                  children: [
-                                    SvgPicture.asset(
-                                      'assets/icons/music.svg',
-                                      width: 12,
-                                      height: 12,
-                                      colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: Text(
-                                        '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
-                                        style: TextStyle(
-                                          color: Colors.white.withValues(alpha: 0.8),
-                                          fontSize: 12,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
+                                GestureDetector(
+                                  onTap: () => unawaited(
+                                    _openMusic(musicTitle, musicArtist),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      SvgPicture.asset(
+                                        'assets/icons/music.svg',
+                                        width: 12,
+                                        height: 12,
+                                        colorFilter: ColorFilter.mode(Colors.white.withValues(alpha: 0.8), BlendMode.srcIn),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          '$musicTitle${musicArtist != null ? ' - $musicArtist' : ''}',
+                                          style: TextStyle(
+                                            color: Colors.white.withValues(alpha: 0.8),
+                                            fontSize: 12,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                             ],
                           ),

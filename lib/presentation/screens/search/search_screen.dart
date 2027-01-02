@@ -12,6 +12,8 @@ import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/schema_drift.dart';
+import 'package:sparrow/core/utils/search_results.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class SearchScreen extends StatefulWidget {
   final String initialQuery;
@@ -928,6 +930,8 @@ class _SearchScreenState extends State<SearchScreen> {
         children: [
           if (_discoveryTab == 'Hashtags' && _hashtagPosts.isNotEmpty) ...[
             _buildSectionHeader('#${_searchController.text.trim()} posts'),
+            const SizedBox(height: 4),
+            _buildResultPageLink(),
             const SizedBox(height: 12),
             GridView.builder(
               shrinkWrap: true,
@@ -946,6 +950,8 @@ class _SearchScreenState extends State<SearchScreen> {
           ],
           if (_discoveryTab == 'Locations' && _locationPosts.isNotEmpty) ...[
             _buildSectionHeader('${_searchController.text.trim()} posts'),
+            const SizedBox(height: 4),
+            _buildResultPageLink(),
             const SizedBox(height: 12),
             GridView.builder(
               shrinkWrap: true,
@@ -978,6 +984,46 @@ class _SearchScreenState extends State<SearchScreen> {
               itemBuilder: (context, index) => _buildReelGridItem(_audioReels[index]),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// Opens the dedicated result page for the active hashtag or location
+  /// query, so a discovery search can be shared or revisited by URL.
+  Widget _buildResultPageLink() {
+    final query = _searchController.text.trim();
+    final String path;
+    final String label;
+    if (query.length < 2 || _discoveryTab == 'Audio') {
+      return const SizedBox.shrink();
+    }
+    if (_discoveryTab == 'Hashtags') {
+      path = searchResultPath(SearchResultKind.hashtag, query);
+      label = 'Open #$query page';
+    } else {
+      path = searchResultPath(SearchResultKind.location, query);
+      label = 'Open $query page';
+    }
+    return GestureDetector(
+      onTap: () => context.push(path),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: SparrowColors.primary,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          SparrowIcon('chevron_right', size: 14, color: SparrowColors.primary),
         ],
       ),
     );

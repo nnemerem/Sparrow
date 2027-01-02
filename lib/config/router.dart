@@ -21,6 +21,8 @@ import 'package:sparrow/presentation/screens/reels/reel_detail_screen.dart';
 import 'package:sparrow/presentation/screens/profile/user_profile_screen.dart';
 import 'package:sparrow/presentation/screens/chat/chat_screen.dart';
 import 'package:sparrow/presentation/screens/search/search_screen.dart';
+import 'package:sparrow/presentation/screens/search/search_result_screen.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 import 'package:sparrow/presentation/screens/profile/hidden_words_screen.dart';
 import 'package:sparrow/presentation/screens/profile/comment_filters_screen.dart';
 import 'package:sparrow/presentation/screens/profile/app_preferences_screen.dart';
@@ -129,6 +131,35 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) => SearchScreen(
                 initialQuery: state.uri.queryParameters['q'] ?? '',
               ),
+              // Dedicated result destinations. They stay nested under /search
+              // so guest browsing, deep links and the bottom navigation shell
+              // all treat them like the search screen itself.
+              routes: [
+                GoRoute(
+                  path: SparrowConstants.searchHashtagRoute,
+                  name: 'search-hashtag',
+                  builder: (context, state) => SearchResultScreen(
+                    kind: SearchResultKind.hashtag,
+                    value: state.pathParameters['tag'] ?? '',
+                  ),
+                ),
+                GoRoute(
+                  path: SparrowConstants.searchLocationRoute,
+                  name: 'search-location',
+                  builder: (context, state) => SearchResultScreen(
+                    kind: SearchResultKind.location,
+                    value: state.pathParameters['name'] ?? '',
+                  ),
+                ),
+                GoRoute(
+                  path: SparrowConstants.searchAudioRoute,
+                  name: 'search-audio',
+                  builder: (context, state) => SearchResultScreen(
+                    kind: SearchResultKind.audio,
+                    value: state.pathParameters['audioId'] ?? '',
+                  ),
+                ),
+              ],
             ),
           ],
         ),

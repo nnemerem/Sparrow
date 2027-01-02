@@ -9,7 +9,9 @@ import 'package:video_player/video_player.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/core/utils/caption_links.dart';
 import 'package:sparrow/core/utils/post_audience.dart';
+import 'package:sparrow/core/utils/search_results.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/social_feed_format.dart';
@@ -621,6 +623,10 @@ class _ExpandableCaptionState extends State<_ExpandableCaption> {
   late final TapGestureRecognizer _usernameRecognizer;
   late final TapGestureRecognizer _toggleRecognizer;
 
+  /// Recognizers for the tappable hashtags and mentions in the caption.
+  /// Rebuilt with every caption, and always disposed before being replaced.
+  final List<TapGestureRecognizer> _linkRecognizers = [];
+
   @override
   void initState() {
     super.initState();
@@ -642,7 +648,53 @@ class _ExpandableCaptionState extends State<_ExpandableCaption> {
   void dispose() {
     _usernameRecognizer.dispose();
     _toggleRecognizer.dispose();
+    _disposeLinkRecognizers();
     super.dispose();
+  }
+
+  void _disposeLinkRecognizers() {
+    for (final recognizer in _linkRecognizers) {
+      recognizer.dispose();
+    }
+    _linkRecognizers.clear();
+  }
+
+  /// Caption text with `#hashtag` and `@mention` tokens wired to the
+  /// dedicated result pages and profile routes.
+  List<InlineSpan> _linkSpans(BuildContext context, String text) {
+    _disposeLinkRecognizers();
+    final spans = <InlineSpan>[];
+    for (final segment in captionSegments(text)) {
+      switch (segment.kind) {
+        case CaptionSegmentKind.text:
+          spans.add(TextSpan(text: segment.text));
+        case CaptionSegmentKind.hashtag:
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () => context.push(
+                  searchResultPath(
+                    SearchResultKind.hashtag,
+                    normalizeHashtag(segment.value),
+                  ),
+                );
+          _linkRecognizers.add(recognizer);
+          spans.add(TextSpan(
+            text: segment.text,
+            recognizer: recognizer,
+            style: TextStyle(color: context.socialAction),
+          ));
+        case CaptionSegmentKind.mention:
+          final recognizer = TapGestureRecognizer()
+            ..onTap = () =>
+                context.push('/user/${segment.value.toLowerCase()}');
+          _linkRecognizers.add(recognizer);
+          spans.add(TextSpan(
+            text: segment.text,
+            recognizer: recognizer,
+            style: TextStyle(color: context.socialAction),
+          ));
+      }
+    }
+    return spans;
   }
 
   @override
@@ -668,7 +720,8 @@ class _ExpandableCaptionState extends State<_ExpandableCaption> {
               recognizer: _usernameRecognizer,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            TextSpan(text: ' $visibleCaption'),
+            TextSpan(text: ' '),
+            ..._linkSpans(context, visibleCaption),
             if (needsExpansion)
               TextSpan(
                 text: _expanded ? ' less' : '… more',

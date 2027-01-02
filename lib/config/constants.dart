@@ -41,6 +41,11 @@ class SparrowConstants {
   static const String routeUserProfile = '/user/:username';
   static const String routeChat = '/chat/:id';
   static const String routeSearch = '/search';
+  // Search result destinations, nested under /search so guest browsing and
+  // the bottom navigation shell both keep working for them.
+  static const String searchHashtagRoute = 'hashtag/:tag';
+  static const String searchLocationRoute = 'location/:name';
+  static const String searchAudioRoute = 'audio/:audioId';
   static const String routeSettings = '/profile/settings';
   static const String routeEditProfile = '/profile/edit-profile';
   static const String routeNotifications = '/notifications';
