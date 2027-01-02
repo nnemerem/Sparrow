@@ -339,7 +339,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (mounted) setState(() => _likedPosts = likedItems);
   }
 
-  @override
   Future<void> _loadTaggedPosts() async {
     final currentUserId = SupabaseService().currentUser?.id;
     if (currentUserId == null) return;
@@ -376,6 +375,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
+  @override
   Widget build(BuildContext context) {
     final isGuest = GuestMode.isGuestMode || SupabaseService().currentUser == null;
     return Scaffold(
