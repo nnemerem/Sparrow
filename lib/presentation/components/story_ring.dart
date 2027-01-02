@@ -9,7 +9,9 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/models/story_element.dart';
+import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/core/utils/story_mentions.dart';
+import 'package:sparrow/core/utils/story_stickers.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 import 'package:sparrow/presentation/screens/profile/story_viewers_screen.dart';
@@ -1644,6 +1646,67 @@ class _StickerOverlay extends StatelessWidget {
         question: element.question!,
         onResponse: onQuestionResponse,
         responseCount: questionResponseCount,
+      );
+    }
+    final kind = element.stickerKind;
+    if (kind == StoryStickerKind.emoji) {
+      final emoji = AnimatedEmojiRegistry.byGlyph(element.content);
+      final asset = emoji?.staticAssetPath;
+      if (asset != null) {
+        return SvgPicture.asset(
+          asset,
+          width: storyStickerEmojiSize,
+          height: storyStickerEmojiSize,
+        );
+      }
+      return Text(
+        element.content,
+        style: const TextStyle(fontSize: storyStickerEmojiSize * 0.8),
+      );
+    }
+    if (kind != null) {
+      // Hashtag, place and mention stickers open their result page or profile.
+      final route = stickerRoute(element);
+      return GestureDetector(
+        onTap: route == null ? null : () => context.push(route),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (kind == StoryStickerKind.location)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: SvgPicture.asset(
+                    'assets/icons/location.svg',
+                    width: 14,
+                    height: 14,
+                    colorFilter: const ColorFilter.mode(
+                      Colors.white,
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                ),
+              Flexible(
+                child: Text(
+                  element.content,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
     // Text element
