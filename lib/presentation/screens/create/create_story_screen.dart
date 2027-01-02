@@ -6,11 +6,13 @@ import 'package:video_player/video_player.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:uuid/uuid.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/core/utils/story_mentions.dart';
+import 'package:sparrow/core/utils/story_stickers.dart';
 import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CreateStoryScreen extends StatefulWidget {
@@ -131,6 +133,99 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
       _isVideo = false;
       _elements.clear();
     });
+  }
+
+  /// Opens the sticker tray: emoji plus tappable hashtag, place and mention
+  /// chips. Stickers land in the middle of the canvas and can be dragged.
+  void _openStickerTray() {
+    final canvas = MediaQuery.of(context).size;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: SparrowColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => _StickerTray(
+        onEmoji: (glyph) => _addSticker(
+          storySticker(StoryStickerKind.emoji, glyph, canvas: canvas),
+        ),
+        onChip: (kind, value) => _addSticker(
+          storySticker(kind, value, canvas: canvas),
+        ),
+      ),
+    );
+  }
+
+  void _addSticker(StoryElement sticker) {
+    setState(() => _elements.add(sticker));
+  }
+
+  /// Long-press removes a sticker so the canvas never fills up with clutter.
+  void _removeSticker(StoryElement sticker) {
+    setState(() => _elements.remove(sticker));
+  }
+
+  /// Composer-side preview for one element. Poll and question stickers keep
+  /// their existing editor dialogs, so only their label is shown here.
+  Widget _buildElementPreview(StoryElement element) {
+    final kind = element.stickerKind;
+    if (kind == StoryStickerKind.emoji) {
+      final emoji = AnimatedEmojiRegistry.byGlyph(element.content);
+      final asset = emoji?.staticAssetPath;
+      if (asset != null) {
+        return SvgPicture.asset(
+          asset,
+          width: storyStickerEmojiSize,
+          height: storyStickerEmojiSize,
+        );
+      }
+      return Text(
+        element.content,
+        style: const TextStyle(fontSize: storyStickerEmojiSize * 0.8),
+      );
+    }
+    if (kind != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (kind == StoryStickerKind.location)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: SvgPicture.asset(
+                  'assets/icons/location.svg',
+                  width: 14,
+                  height: 14,
+                  colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+                ),
+              ),
+            Flexible(
+              child: Text(
+                element.content,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Text(
+      element.content,
+      style: element.style ??
+          const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w500),
+    );
   }
 
   void _addText() {
@@ -486,21 +581,24 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
                   ),
           ),
 
-        // Text elements
-        ..._elements.where((e) => e.type == StoryElementType.text).map((element) {
+        // Text and sticker elements
+        ..._elements.map((element) {
           return Positioned(
             left: element.position.dx,
             top: element.position.dy,
             child: GestureDetector(
               onPanUpdate: (details) {
                 setState(() {
-                  element.position += details.delta;
+                  final canvas = MediaQuery.of(context).size;
+                  element.position = clampStickerPosition(
+                    element.position + details.delta,
+                    canvas,
+                    box: stickerBox(element),
+                  );
                 });
               },
-              child: Text(
-                element.content,
-                style: element.style,
-              ),
+              onLongPress: () => _removeSticker(element),
+              child: _buildElementPreview(element),
             ),
           );
         }),
@@ -562,6 +660,11 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
                 iconAsset: 'assets/icons/text.svg',
                 label: 'Text',
                 onTap: _addText,
+              ),
+              _ToolbarButton(
+                iconAsset: 'assets/icons/sticker.svg',
+                label: 'Stickers',
+                onTap: _openStickerTray,
               ),
               _ToolbarButton(
                 iconAsset: 'assets/icons/sticker.svg',
@@ -1042,6 +1145,205 @@ class _StyleButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Bottom sheet with the emoji grid plus hashtag, place and mention chips.
+class _StickerTray extends StatelessWidget {
+  const _StickerTray({required this.onEmoji, required this.onChip});
+
+  final void Function(String glyph) onEmoji;
+  final void Function(StoryStickerKind kind, String value) onChip;
+
+  Future<void> _prompt(BuildContext context, StoryStickerKind kind) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _StickerTextDialog(kind: kind),
+    );
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) return;
+    if (context.mounted) Navigator.of(context).pop();
+    onChip(kind, trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  'Stickers',
+                  style: TextStyle(
+                    color: SparrowColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'Drag to move · long-press to remove',
+                  style: TextStyle(
+                    color: SparrowColors.textTertiary,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GridView.count(
+              crossAxisCount: 8,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 4,
+              crossAxisSpacing: 4,
+              children: [
+                for (final glyph in storyStickerEmoji)
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      onEmoji(glyph);
+                    },
+                    child: Center(
+                      child: Text(
+                        glyph,
+                        style: const TextStyle(fontSize: 24),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _StickerChipButton(
+                  icon: 'tag',
+                  label: 'Hashtag',
+                  onTap: () => _prompt(context, StoryStickerKind.hashtag),
+                ),
+                _StickerChipButton(
+                  icon: 'location',
+                  label: 'Place',
+                  onTap: () => _prompt(context, StoryStickerKind.location),
+                ),
+                _StickerChipButton(
+                  icon: 'profile',
+                  label: 'Mention',
+                  onTap: () => _prompt(context, StoryStickerKind.mention),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StickerChipButton extends StatelessWidget {
+  const _StickerChipButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: SparrowColors.surfaceVariant,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: SparrowColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SparrowIcon(icon, size: 16, color: SparrowColors.textPrimary),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: const TextStyle(
+                color: SparrowColors.textPrimary,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Text prompt for a hashtag, place or mention sticker.
+class _StickerTextDialog extends StatefulWidget {
+  const _StickerTextDialog({required this.kind});
+
+  final StoryStickerKind kind;
+
+  @override
+  State<_StickerTextDialog> createState() => _StickerTextDialogState();
+}
+
+class _StickerTextDialogState extends State<_StickerTextDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String get _title => switch (widget.kind) {
+        StoryStickerKind.hashtag => 'Hashtag sticker',
+        StoryStickerKind.location => 'Place sticker',
+        StoryStickerKind.mention => 'Mention sticker',
+        StoryStickerKind.emoji => 'Sticker',
+      };
+
+  String get _hint => switch (widget.kind) {
+        StoryStickerKind.hashtag => '#sunset',
+        StoryStickerKind.location => 'Kano City Mall',
+        StoryStickerKind.mention => '@username',
+        StoryStickerKind.emoji => '',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: SparrowColors.surface,
+      title: Text(_title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(hintText: _hint),
+        onSubmitted: (value) => Navigator.of(context).pop(value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Add'),
+        ),
+      ],
     );
   }
 }
