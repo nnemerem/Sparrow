@@ -28,6 +28,7 @@ import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/presentation/components/comment_tools.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class ChirpDetailScreen extends StatefulWidget {
   final String chirpId;
@@ -954,7 +955,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         hintText: 'Search comments or people',
-                        prefixIcon: const Icon(Icons.search, size: 20),
+                        prefixIcon: const SparrowIcon('search', size: 20),
                         suffixIcon: _commentSearchController.text.isEmpty
                             ? null
                             : IconButton(
@@ -963,7 +964,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                                   _commentSearchController.clear();
                                   setState(() {});
                                 },
-                                icon: const Icon(Icons.close, size: 18),
+                                icon: const SparrowIcon('close', size: 18),
                               ),
                         isDense: true,
                         filled: true,
@@ -1489,7 +1490,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.lock_outline, size: 14, color: SparrowColors.textTertiary),
+          const SparrowIcon('lock', size: 14, color: SparrowColors.textTertiary),
           const SizedBox(width: 6),
           Text(
             '$label only',
@@ -2135,7 +2136,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                     constraints: const BoxConstraints(),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close, size: 20, color: SparrowColors.textTertiary),
+                    icon: const SparrowIcon('close', size: 20, color: SparrowColors.textTertiary),
                     onPressed: () {
                       setState(() {
                         _replyControllers[commentId]?.dispose();

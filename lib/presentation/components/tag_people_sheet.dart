@@ -5,6 +5,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Search-and-select sheet for tagging people in a post.
 ///
@@ -168,7 +169,7 @@ class _TagPeopleSheetState extends State<TagPeopleSheet> {
                 decoration: InputDecoration(
                   hintText: 'Search by name or username',
                   hintStyle: const TextStyle(color: SparrowColors.textTertiary),
-                  prefixIcon: const Icon(Icons.search, color: SparrowColors.textTertiary),
+                  prefixIcon: const SparrowIcon('search', color: SparrowColors.textTertiary),
                   border: const OutlineInputBorder(),
                   counterText: '',
                 ),

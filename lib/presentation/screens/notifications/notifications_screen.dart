@@ -7,6 +7,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/notification_filter.dart';
 import 'package:sparrow/core/utils/feed_pagination.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Notifications screen — lists the signed-in user's activity
 /// (flutters, follows, mentions, comments) from the notifications table.
@@ -416,12 +417,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: 'Search notifications',
-            prefixIcon: const Icon(Icons.search),
+            prefixIcon: const SparrowIcon('search'),
             suffixIcon: _searchController.text.isEmpty
                 ? null
                 : IconButton(
                     tooltip: 'Clear search',
-                    icon: const Icon(Icons.close),
+                    icon: const SparrowIcon('close'),
                     onPressed: () {
                       _searchController.clear();
                       setState(() {});
@@ -563,7 +564,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             itemBuilder: (context) => [
               PopupMenuItem(value: !isRead, child: Text(isRead ? 'Mark as unread' : 'Mark as read')),
             ],
-            icon: const Icon(Icons.more_vert, size: 20),
+            icon: const SparrowIcon('more_vert', size: 20),
           ),
         ],
         ),

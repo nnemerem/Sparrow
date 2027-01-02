@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/story_highlights.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Horizontal row of story highlights shown on a profile.
 ///
@@ -30,7 +31,7 @@ class HighlightStrip extends StatelessWidget {
       tiles.add(_HighlightTile(
         label: 'New',
         onTap: onCreate!,
-        child: const Icon(Icons.add, color: Colors.white, size: 26),
+        child: const SparrowIcon('plus', color: Colors.white, size: 26),
       ));
     }
     for (final highlight in highlights) {

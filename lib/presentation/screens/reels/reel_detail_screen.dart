@@ -25,6 +25,7 @@ import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/presentation/components/animated_emoji_picker.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class ReelDetailScreen extends StatefulWidget {
   final String reelId;
@@ -1606,7 +1607,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   hintText: 'Search comments or people',
-                  prefixIcon: const Icon(Icons.search, size: 20),
+                  prefixIcon: const SparrowIcon('search', size: 20),
                   suffixIcon: _commentSearchController.text.isEmpty
                       ? null
                       : IconButton(
@@ -1615,7 +1616,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                             _commentSearchController.clear();
                             setState(() {});
                           },
-                          icon: const Icon(Icons.close, size: 18),
+                          icon: const SparrowIcon('close', size: 18),
                         ),
                   isDense: true,
                   filled: true,
@@ -1893,7 +1894,7 @@ class _ReelDetailScreenState extends State<ReelDetailScreen>
                     constraints: const BoxConstraints(),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close, size: 20, color: SparrowColors.textTertiary),
+                    icon: const SparrowIcon('close', size: 20, color: SparrowColors.textTertiary),
                     onPressed: () {
                       setState(() {
                         _replyControllers[commentId]?.dispose();

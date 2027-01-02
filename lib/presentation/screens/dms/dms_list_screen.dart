@@ -16,6 +16,7 @@ import 'package:sparrow/core/utils/message_requests.dart';
 import 'package:sparrow/core/utils/schema_drift.dart';
 import 'package:sparrow/presentation/components/sparrow_load_error.dart';
 import 'package:sparrow/core/utils/conversation_pin.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class DmsListScreen extends StatefulWidget {
   const DmsListScreen({super.key});
@@ -167,7 +168,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
         actions: [
           IconButton(
             tooltip: 'Search message history',
-            icon: const Icon(Icons.search),
+            icon: const SparrowIcon('search'),
             onPressed: _showMessageSearch,
           ),
           IconButton(
@@ -230,7 +231,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               hintText: 'Search people or messages',
-              prefixIcon: const Icon(Icons.search),
+              prefixIcon: const SparrowIcon('search'),
               suffixIcon: _searchController.text.isEmpty
                   ? null
                   : IconButton(
@@ -239,7 +240,7 @@ class _DmsListScreenState extends State<DmsListScreen> {
                         _searchController.clear();
                         setState(() {});
                       },
-                      icon: const Icon(Icons.close),
+                      icon: const SparrowIcon('close'),
                     ),
               filled: true,
               fillColor: SparrowColors.surfaceVariant,
@@ -794,7 +795,7 @@ class _NewMessageSheetState extends State<_NewMessageSheet> {
                 ),
                 if (_query.isNotEmpty)
                   IconButton(
-                    icon: const Icon(Icons.close, size: 20),
+                    icon: const SparrowIcon('close', size: 20),
                     onPressed: () {
                       _controller.clear();
                       setState(() {
@@ -1267,7 +1268,7 @@ class _MessageHistorySearchSheetState extends State<_MessageHistorySearchSheet> 
                     IconButton(
                       tooltip: 'Close search',
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close),
+                      icon: const SparrowIcon('close'),
                     ),
                   ],
                 ),
@@ -1281,7 +1282,7 @@ class _MessageHistorySearchSheetState extends State<_MessageHistorySearchSheet> 
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: 'Search all your conversations',
-                    prefixIcon: const Icon(Icons.search),
+                    prefixIcon: const SparrowIcon('search'),
                     suffixIcon: _queryController.text.isEmpty
                         ? null
                         : IconButton(
@@ -1290,7 +1291,7 @@ class _MessageHistorySearchSheetState extends State<_MessageHistorySearchSheet> 
                               _queryController.clear();
                               _onQueryChanged('');
                             },
-                            icon: const Icon(Icons.close),
+                            icon: const SparrowIcon('close'),
                           ),
                     filled: true,
                     fillColor: SparrowColors.surfaceVariant,
@@ -1341,7 +1342,7 @@ class _MessageHistorySearchSheetState extends State<_MessageHistorySearchSheet> 
                                   final date = message['created_at']?.toString();
                                   return ListTile(
                                     leading: const CircleAvatar(
-                                      child: Icon(Icons.chat_bubble_outline),
+                                      child: SparrowIcon('comment'),
                                     ),
                                     title: Text(
                                       conversationDisplayName(

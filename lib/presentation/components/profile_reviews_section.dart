@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class ProfileReviewsSection extends StatefulWidget {
   const ProfileReviewsSection({
@@ -247,7 +248,7 @@ class _ProfileReviewsSectionState extends State<ProfileReviewsSection> {
                               icon: Icon(index < _rating ? Icons.star_rounded : Icons.star_outline_rounded, color: const Color(0xFFFFB400), size: 30),
                             )),
                             if (_myReviewId != null)
-                              IconButton(tooltip: 'Delete your review', onPressed: _deleteOwnReview, icon: const Icon(Icons.delete_outline)),
+                              IconButton(tooltip: 'Delete your review', onPressed: _deleteOwnReview, icon: const SparrowIcon('delete')),
                           ],
                         ),
                         TextField(
@@ -263,7 +264,7 @@ class _ProfileReviewsSectionState extends State<ProfileReviewsSection> {
                           alignment: Alignment.centerRight,
                           child: FilledButton.icon(
                             onPressed: _rating == 0 || _submitting ? null : _submit,
-                            icon: _submitting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send, size: 17),
+                            icon: _submitting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const SparrowIcon('send', size: 17),
                             label: Text(_myReviewId == null ? 'Post review' : 'Update review'),
                           ),
                         ),

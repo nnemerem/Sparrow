@@ -1,4 +1,6 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'package:cached_network_image/cached_network_image.dart';
@@ -7,11 +9,13 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/core/models/story_element.dart';
+import 'package:sparrow/core/utils/story_mentions.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/presentation/screens/moderation/report_screen.dart';
 import 'package:sparrow/presentation/screens/profile/story_viewers_screen.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/services/media_video_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class StoryRing extends StatelessWidget {
   final String username;
@@ -739,6 +743,17 @@ class _StoryViewerState extends State<StoryViewer>
               ),
             ),
 
+            if (_storyCaption(currentStory).isNotEmpty)
+              Positioned(
+                bottom: 156,
+                left: 16,
+                right: 16,
+                child: IgnorePointer(
+                  ignoring: false,
+                  child: _buildStoryCaption(currentStory),
+                ),
+              ),
+
             if (storyOwnerId != null && storyOwnerId != ownUserId)
               Positioned(
                 bottom: 108,
@@ -832,6 +847,52 @@ class _StoryViewerState extends State<StoryViewer>
     } else if (tapX > screenWidth * 2 / 3) {
       _nextPage();
     }
+  }
+
+  /// Caption text for [story], trimmed so an empty caption renders nothing.
+  String _storyCaption(Map<String, dynamic> story) {
+    final caption = story['caption']?.toString() ?? '';
+    return caption.trim();
+  }
+
+  /// Caption with tappable @mentions.
+  Widget _buildStoryCaption(Map<String, dynamic> story) {
+    final segments = storyMentionSegments(_storyCaption(story));
+    if (segments.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text.rich(
+        TextSpan(
+          style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35),
+          children: [
+            for (final segment in segments)
+              if (segment.isMention)
+                TextSpan(
+                  text: segment.text,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  recognizer: TapGestureRecognizer()
+                    ..onTap = () => _openMentionedProfile(segment.username!),
+                )
+              else
+                TextSpan(text: segment.text),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openMentionedProfile(String username) {
+    final segments = username.split('/').where((part) => part.isNotEmpty).toList();
+    final handle = segments.isEmpty ? username : segments.last;
+    context.push('/user/$handle');
   }
 
   Widget _buildStoryHeader(
@@ -1116,7 +1177,7 @@ class _StoryViewerState extends State<StoryViewer>
                         }
                       }
                     },
-                    icon: const Icon(Icons.send),
+                    icon: const SparrowIcon('send'),
                     label: const Text('Send answer'),
                   ),
                 ),
@@ -1657,7 +1718,7 @@ class _PollOverlayState extends State<_PollOverlay> {
                         ),
                       ),
                       child: isSelected
-                          ? const Icon(Icons.check, size: 12, color: Colors.white)
+                          ? const SparrowIcon('check', size: 12, color: Colors.white)
                           : null,
                     ),
                     const SizedBox(width: 10),

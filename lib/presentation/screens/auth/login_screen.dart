@@ -6,6 +6,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/auth_error_message.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -180,7 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: InputDecoration(
                         labelText: 'Password',
                         hintText: 'Enter your password',
-                        prefixIcon: const Icon(Icons.lock_outline),
+                        prefixIcon: const SparrowIcon('lock'),
                         suffixIcon: IconButton(
                           icon: Icon(
                             _obscurePassword
@@ -277,7 +278,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       height: 52,
                       child: OutlinedButton.icon(
                         onPressed: () => GuestMode.enterGuestMode(context),
-                        icon: const Icon(Icons.visibility_outlined, size: 20),
+                        icon: const SparrowIcon('visibility', size: 20),
                         label: const Text(
                           'Check It Out',
                           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),

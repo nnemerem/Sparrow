@@ -6,6 +6,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/core/utils/creator_analytics.dart';
 import 'package:sparrow/presentation/screens/creator/creator_analytics_widgets.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Period and content-type insights computed from real Supabase events.
 class CreatorInsightsScreen extends StatefulWidget {
@@ -93,7 +94,7 @@ class _CreatorInsightsScreenState extends State<CreatorInsightsScreen> {
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Back',
-          icon: const Icon(Icons.arrow_back),
+          icon: const SparrowIcon('arrow_back'),
           onPressed: _leave,
         ),
         title: const Text(

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/services/supabase_service.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// File a real moderation appeal and view the signed-in user's appeal history.
 class AppealsScreen extends StatefulWidget {
@@ -228,7 +229,7 @@ class _AppealsScreenState extends State<AppealsScreen> {
           if (!requiresAuth)
             IconButton(
               tooltip: 'File an appeal',
-              icon: const Icon(Icons.add, color: SparrowColors.primary),
+              icon: const SparrowIcon('plus', color: SparrowColors.primary),
               onPressed: _showFileAppealDialog,
             ),
         ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 /// Bottom sheet for sharing a post, Reel, or profile link.
 ///
@@ -71,7 +72,7 @@ class ShareSheet extends StatelessWidget {
                   IconButton(
                     tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.close, color: context.socialText),
+                    icon: SparrowIcon('close', color: context.socialText),
                   ),
                 ],
               ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -615,7 +616,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
             controller: _searchController,
             decoration: const InputDecoration(
               hintText: 'Search reusable sounds',
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: SparrowIcon('search'),
               border: OutlineInputBorder(),
             ),
             onChanged: (value) {
@@ -679,7 +680,7 @@ class _AudioStudioScreenState extends State<AudioStudioScreen> {
                 : null,
             trailing: widget.pickerMode && ready
                 ? TextButton(onPressed: () => _selectEntry(entry), child: const Text('Use'))
-                : const Icon(Icons.play_arrow),
+                : const SparrowIcon('play'),
           );
         },
       ),
