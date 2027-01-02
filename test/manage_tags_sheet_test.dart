@@ -51,7 +51,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Save (2)'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Remove tag'));
+    await tester.tap(find.byTooltip('Remove tag').first);
     await tester.pumpAndSettle();
     expect(find.text('Save (1)'), findsOneWidget);
 
