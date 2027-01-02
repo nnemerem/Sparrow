@@ -1,3 +1,5 @@
+import 'dart:ui' show Offset, Size;
+
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/core/utils/search_results.dart';
