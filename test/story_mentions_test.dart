@@ -18,6 +18,7 @@ void main() {
       expect(storyMentionUsernames('no tags here'), isEmpty);
       expect(storyMentionUsernames(''), isEmpty);
       expect(storyMentionUsernames('email me at a@b.com'), isEmpty);
+      expect(storyMentionUsernames('word@media'), isEmpty);
     });
 
     test('supports underscores and digits', () {
@@ -43,7 +44,8 @@ void main() {
       expect(segments.single.username, 'alice');
     });
 
-    test('an empty caption yields no segments', () {
+    test('a blank caption yields no segments', () {
+      expect(storyMentionSegments(''), isEmpty);
       expect(storyMentionSegments('   '), isEmpty);
     });
   });

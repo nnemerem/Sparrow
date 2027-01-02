@@ -1,5 +1,3 @@
-import 'package:sparrow/config/constants.dart';
-
 /// Story mention helpers (`20261218000019_story_mentions.sql`).
 ///
 /// A story caption may @-mention people. The database stores the resolved
@@ -9,10 +7,13 @@ import 'package:sparrow/config/constants.dart';
 /// Most people one story may mention.
 const int maxStoryMentions = 20;
 
+/// An @mention is an `@handle` that is not part of an email address or a word.
+final RegExp _mentionPattern = RegExp(r'(?<![\w.@])@(\w+)');
+
 /// Usernames mentioned in [caption], in order, without duplicates.
 List<String> storyMentionUsernames(String caption) {
   final usernames = <String>[];
-  for (final match in SparrowConstants.mentionRegex.allMatches(caption)) {
+  for (final match in _mentionPattern.allMatches(caption)) {
     final username = match.group(1);
     if (username == null || username.isEmpty) continue;
     final alreadyListed = usernames.any(
@@ -39,9 +40,10 @@ class StoryMentionSegment {
 
 /// Splits [caption] into plain runs and mention runs, in order.
 List<StoryMentionSegment> storyMentionSegments(String caption) {
+  if (caption.trim().isEmpty) return const [];
   final segments = <StoryMentionSegment>[];
   var cursor = 0;
-  for (final match in SparrowConstants.mentionRegex.allMatches(caption)) {
+  for (final match in _mentionPattern.allMatches(caption)) {
     if (match.start > cursor) {
       segments.add(StoryMentionSegment.text(caption.substring(cursor, match.start)));
     }
