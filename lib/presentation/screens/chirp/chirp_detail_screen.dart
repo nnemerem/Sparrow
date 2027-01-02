@@ -13,6 +13,7 @@ import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/utils/post_audience.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/presentation/components/manage_tags_sheet.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
@@ -211,20 +212,40 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _loadPost() async {
-    try {
-      final response = await SupabaseService().client
-          .from(SparrowConstants.tableChirps)
-          .select('''
+  /// Reads the post, dropping the people-tag embed when the deployed
+  /// database predates `post_tags`.
+  Future<Map<String, dynamic>> _fetchPost() async {
+    const baseColumns = '''
             *,
             profiles:user_id (id, username, display_name, avatar_url),
             flutters:post_likes (count),
             comments:post_comments (count),
-            is_liked:post_likes (user_id),
-            post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
-          ''')
+            is_liked:post_likes (user_id)
+          ''';
+    const tagColumns = '''
+            , post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
+          ''';
+    try {
+      return await SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select('$baseColumns$tagColumns')
           .eq('id', widget.chirpId)
           .single();
+    } on Object catch (error) {
+      if (!isMissingSchemaError(error)) rethrow;
+      return SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select(baseColumns)
+          .eq('id', widget.chirpId)
+          .single();
+    }
+  }
+
+  Future<void> _loadPost() async {
+    try {
+      final response = await _fetchPost();
 
       final post = Map<String, dynamic>.from(response);
       final currentUserId = SupabaseService().currentUser?.id;
