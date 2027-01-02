@@ -10,6 +10,7 @@ import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/core/models/story_element.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/media_upload.dart';
+import 'package:sparrow/core/utils/story_mentions.dart';
 import 'package:sparrow/presentation/components/sparrow_icon.dart';
 
 class CreateStoryScreen extends StatefulWidget {
@@ -257,10 +258,46 @@ class _CreateStoryScreenState extends State<CreateStoryScreen> {
       });
       parentCreated = true;
 
+      // Story mentions are stored after the story exists, and a failure here
+      // must not delete the published story.
+      var mentionsSaved = true;
+      final usernames = storyMentionUsernames(_textContent);
+      if (usernames.isNotEmpty) {
+        try {
+          final ids = <String>[];
+          for (final username in usernames) {
+            final profile = await SupabaseService().getProfileByUsername(username);
+            final id = profile?['id'] as String?;
+            if (id != null && id != currentUserId) ids.add(id);
+          }
+          await SupabaseService().setStoryMentions(storyId, ids);
+        } catch (_) {
+          mentionsSaved = false;
+        }
+        // Best effort: never blocks the story, and never notifies the author.
+        try {
+          await SupabaseService().notifyMentions(
+            actorId: currentUserId,
+            text: _textContent,
+            mentionedIn: 'mentioned you in their story',
+            contextData: {
+              'actor_id': currentUserId,
+              'story_id': storyId,
+            },
+          );
+        } catch (_) {
+          // Mention notifications are non-fatal
+        }
+      }
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Story shared successfully!'),
+            content: Text(
+              mentionsSaved
+                  ? 'Story shared successfully!'
+                  : 'Story shared, but some mentions could not be saved.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );

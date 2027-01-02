@@ -2588,6 +2588,39 @@ class SupabaseService {
     });
   }
 
+  /// Stores the resolved @-mentions of [storyId], replacing the previous set.
+  Future<int> setStoryMentions(String storyId, List<String> userIds) async {
+    final response = await client.rpc(
+      'set_sparrow_story_mentions',
+      params: {
+        'p_story_id': storyId,
+        'p_user_ids': userIds,
+      },
+    );
+    final value = response is List ? response.first : response;
+    if (value is Map && value['set_sparrow_story_mentions'] is int) {
+      return value['set_sparrow_story_mentions'] as int;
+    }
+    if (value is int) return value;
+    if (value is Map && value['result'] is int) return value['result'] as int;
+    return 0;
+  }
+
+  /// Profiles mentioned in [storyId], newest first. Empty when the caller
+  /// cannot see the story.
+  Future<List<Map<String, dynamic>>> fetchStoryMentions(String storyId) async {
+    final response = await client
+        .from('story_mentions')
+        .select('''
+          mentioned_user_id,
+          created_at,
+          profile:mentioned_user_id (id, username, display_name, avatar_url)
+        ''')
+        .eq('story_id', storyId)
+        .order('created_at', ascending: true);
+    return List<Map<String, dynamic>>.from(response);
+  }
+
   /// Turns the disappearing-message timer on or off for [conversationId].
   /// Returns the stored timer (null when off).
   Future<int?> setConversationDisappearing(
