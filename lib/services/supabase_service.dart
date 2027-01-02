@@ -2588,6 +2588,41 @@ class SupabaseService {
     });
   }
 
+  /// Turns the disappearing-message timer on or off for [conversationId].
+  /// Returns the stored timer (null when off).
+  Future<int?> setConversationDisappearing(
+    String conversationId,
+    int seconds,
+  ) async {
+    final response = await client.rpc(
+      'set_sparrow_disappearing_messages',
+      params: {
+        'p_conversation_id': conversationId,
+        'p_seconds': seconds,
+      },
+    );
+    final value = response is List ? response.first : response;
+    if (value is Map && value['set_sparrow_disappearing_messages'] is int) {
+      return value['set_sparrow_disappearing_messages'] as int;
+    }
+    if (value is int) return value;
+    if (value is Map && value['result'] is int) return value['result'] as int;
+    return null;
+  }
+
+  /// Deletes expired messages for the caller's conversations and returns how
+  /// many rows were removed.
+  Future<int> purgeExpiredMessages() async {
+    final response = await client.rpc('purge_sparrow_expired_messages');
+    final value = response is List ? response.first : response;
+    if (value is Map && value['purge_sparrow_expired_messages'] is int) {
+      return value['purge_sparrow_expired_messages'] as int;
+    }
+    if (value is int) return value;
+    if (value is Map && value['result'] is int) return value['result'] as int;
+    return 0;
+  }
+
   /// Highlights belonging to [userId], newest first, with the cover story.
   Future<List<Map<String, dynamic>>> fetchHighlights(String userId) async {
     final response = await client

@@ -22,6 +22,7 @@ import 'package:sparrow/presentation/components/forward_message_sheet.dart';
 import 'package:sparrow/core/utils/message_forward.dart';
 import 'package:sparrow/core/utils/activity_status.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
+import 'package:sparrow/core/utils/disappearing_messages.dart';
 import 'package:sparrow/core/utils/schema_drift.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -769,6 +770,20 @@ class _ChatScreenState extends State<ChatScreen> {
       backgroundColor: SparrowColors.background,
       appBar: AppBar(
         title: _buildChatTitle(),
+        actions: [
+          IconButton(
+            tooltip: 'Disappearing messages',
+            onPressed: _showDisappearingOptions,
+            icon: Icon(
+              conversationDisappearSeconds(_conversation) == null
+                  ? Icons.timer_outlined
+                  : Icons.timer,
+              color: conversationDisappearSeconds(_conversation) == null
+                  ? SparrowColors.textTertiary
+                  : SparrowColors.primary,
+            ),
+          ),
+        ],
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: SparrowColors.primary))
@@ -957,6 +972,22 @@ class _ChatScreenState extends State<ChatScreen> {
                               ? SparrowColors.primary
                               : SparrowColors.textTertiary,
                           BlendMode.srcIn,
+                        ),
+                      ),
+                    ],
+                    if (disappearingCountdown(message['expires_at']) != null) ...[
+                      const SizedBox(width: 6),
+                      const Icon(
+                        Icons.timer_outlined,
+                        size: 12,
+                        color: SparrowColors.textTertiary,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        disappearingCountdown(message['expires_at'])!,
+                        style: const TextStyle(
+                          color: SparrowColors.textTertiary,
+                          fontSize: 11,
                         ),
                       ),
                     ],
@@ -1565,12 +1596,117 @@ class _ChatScreenState extends State<ChatScreen> {
                       fontSize: 11,
                     ),
                   ),
+                if (disappearingSummary(
+                        conversationDisappearSeconds(_conversation)) !=
+                    null)
+                  Text(
+                    disappearingSummary(
+                        conversationDisappearSeconds(_conversation))!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: SparrowColors.primary,
+                      fontSize: 11,
+                    ),
+                  ),
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  /// Timer picker for this conversation.
+  Future<void> _showDisappearingOptions() async {
+    final current = conversationDisappearSeconds(_conversation) ?? disappearingOff;
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: SparrowColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                'Disappearing messages',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: SparrowColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Text(
+                'New messages vanish for everyone in this chat after the timer.',
+                style: const TextStyle(
+                  color: SparrowColors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            for (final option in disappearingOptions)
+              ListTile(
+                leading: Icon(
+                  option == current ? Icons.check_circle : Icons.radio_button_off,
+                  color: option == current
+                      ? SparrowColors.primary
+                      : SparrowColors.textTertiary,
+                ),
+                title: Text(
+                  disappearingLabel(option),
+                  style: const TextStyle(color: SparrowColors.textPrimary),
+                ),
+                subtitle: Text(
+                  disappearingDescription(option),
+                  style: const TextStyle(
+                    color: SparrowColors.textTertiary,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () => Navigator.of(sheetContext).pop(option),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    if (chosen == current) return;
+    try {
+      final stored = await SupabaseService()
+          .setConversationDisappearing(widget.conversationId, chosen);
+      if (!mounted) return;
+      setState(() {
+        _conversation = {
+          ...?_conversation,
+          'disappear_after_seconds': stored ?? (chosen == disappearingOff ? null : chosen),
+        };
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            chosen == disappearingOff
+                ? 'Disappearing messages off'
+                : 'Disappearing messages on · ${disappearingLabel(chosen)}',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Could not change disappearing messages. Try again.'),
+          backgroundColor: SparrowColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _showGroupInfo() {
