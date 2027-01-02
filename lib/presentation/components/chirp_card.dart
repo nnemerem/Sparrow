@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import 'package:sparrow/config/constants.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
 import 'package:sparrow/config/theme.dart';
+import 'package:sparrow/core/utils/post_audience.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
 import 'package:sparrow/core/utils/social_feed_format.dart';
@@ -98,8 +99,29 @@ class ChirpCard extends StatelessWidget {
               onUsernameTap: () => _openProfile(context, profile),
             ),
           if (_taggedPeople.isNotEmpty) _buildTaggedLine(context),
+          if (postAudienceBadge(chirp['audience']?.toString()) != null)
+            _buildAudienceBadge(context),
           if (commentsCount > 0) _buildCommentsPreview(context, commentsCount),
           if (createdAt != null) _buildTimestamp(context, createdAt),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAudienceBadge(BuildContext context) {
+    final label = postAudienceBadge(chirp['audience']?.toString());
+    if (label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.lock_outline, size: 14, color: SparrowColors.textTertiary),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(color: SparrowColors.textSecondary, fontSize: 12),
+          ),
         ],
       ),
     );

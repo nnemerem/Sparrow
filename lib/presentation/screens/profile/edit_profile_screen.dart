@@ -162,7 +162,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ),
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/photo_library.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/photo_library.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('Choose from Gallery'),
               onTap: () {
                 Navigator.pop(context);
@@ -170,7 +170,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               },
             ),
             ListTile(
-              leading: SvgPicture.asset('assets/icons/camera.svg', width: 24, height: 24),
+              leading: SvgPicture.asset('assets/icons/camera.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
               title: const Text('Take Photo'),
               onTap: () {
                 Navigator.pop(context);
@@ -302,6 +302,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             'assets/icons/close.svg',
             width: 26,
             height: 26,
+            colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
           ),
           onPressed: () => context.pop(),
         ),

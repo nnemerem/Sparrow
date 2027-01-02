@@ -17,10 +17,12 @@ import 'package:sparrow/core/utils/media_upload.dart';
 import 'package:sparrow/core/utils/group_conversation.dart';
 import 'package:sparrow/presentation/components/group_info_sheet.dart';
 import 'package:sparrow/presentation/components/message_request_banner.dart';
+import 'package:sparrow/presentation/components/sparrow_load_error.dart';
 import 'package:sparrow/presentation/components/forward_message_sheet.dart';
 import 'package:sparrow/core/utils/message_forward.dart';
 import 'package:sparrow/core/utils/activity_status.dart';
 import 'package:sparrow/core/utils/message_requests.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -44,6 +46,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isPendingRequest = false;
   bool _requestBusy = false;
   bool _isLoading = true;
+  Object? _loadError;
   bool _isSending = false;
 
   // Message reactions cache: messageId -> {emoji: count, userReactions: Set}
@@ -99,18 +102,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (currentUserId == null) return;
 
       // Get conversation details
-      final convResponse = await SupabaseService().client
-          .from(SparrowConstants.tableConversations)
-          .select('''
-            *,
-            participants:conversation_participants!inner (
-              user_id,
-              request_status,
-              profiles:user_id (id, username, display_name, avatar_url)
-            )
-          ''')
-          .eq('id', widget.conversationId)
-          .single();
+      final convResponse = await _fetchConversation();
 
       final conversation = Map<String, dynamic>.from(convResponse);
       final isGroup = conversation['is_group'] == true;
@@ -158,6 +150,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _groupMembers = List<Map<String, dynamic>>.from(groupMembers);
           _isPendingRequest = pendingRequest;
           _isLoading = false;
+          _loadError = null;
         });
         _scrollToBottom();
         _markIncomingAsRead();
@@ -165,9 +158,56 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _isLoading = false;
+          _loadError = e;
+        });
       }
     }
+  }
+
+  /// Reads the conversation, falling back to the pre-migration participant
+  /// shape when the deployed database predates message requests.
+  Future<Map<String, dynamic>> _fetchConversation() async {
+    const full = '''
+            *,
+            participants:conversation_participants!inner (
+              user_id,
+              request_status,
+              profiles:user_id (id, username, display_name, avatar_url)
+            )
+          ''';
+    const legacy = '''
+            *,
+            participants:conversation_participants!inner (
+              user_id,
+              profiles:user_id (id, username, display_name, avatar_url)
+            )
+          ''';
+    try {
+      return await SupabaseService()
+          .client
+          .from(SparrowConstants.tableConversations)
+          .select(full)
+          .eq('id', widget.conversationId)
+          .single();
+    } on Object catch (error) {
+      if (!isMissingSchemaError(error)) rethrow;
+      return SupabaseService()
+          .client
+          .from(SparrowConstants.tableConversations)
+          .select(legacy)
+          .eq('id', widget.conversationId)
+          .single();
+    }
+  }
+
+  void _retryLoad() {
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    _loadConversation();
   }
 
   void _subscribeToMessages() {
@@ -732,7 +772,13 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: SparrowColors.primary))
-          : Column(
+          : _loadError != null
+              ? SparrowLoadError(
+                  title: 'Couldn’t open this conversation',
+                  error: _loadError,
+                  onRetry: _retryLoad,
+                )
+              : Column(
               children: [
                 if (_isPendingRequest)
                   MessageRequestBanner(

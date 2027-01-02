@@ -537,6 +537,7 @@ class _StoryViewerState extends State<StoryViewer>
                 'assets/icons/close.svg',
                 width: 28,
                 height: 28,
+                colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
               ),
             ),
           ),
@@ -890,6 +891,7 @@ class _StoryViewerState extends State<StoryViewer>
               'assets/icons/more_vert.svg',
               width: 22,
               height: 22,
+              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
             ),
             tooltip: 'Story actions',
             onPressed: () {
@@ -911,7 +913,7 @@ class _StoryViewerState extends State<StoryViewer>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         ListTile(
-                          leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                          leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                           title: const Text('Report story'),
                           onTap: () {
                             Navigator.of(context).pop();
@@ -927,7 +929,7 @@ class _StoryViewerState extends State<StoryViewer>
                           },
                         ),
                         ListTile(
-                          leading: SvgPicture.asset('assets/icons/visibility_off.svg', width: 24, height: 24),
+                          leading: SvgPicture.asset('assets/icons/visibility_off.svg', width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                           title: const Text('Hide story'),
                           onTap: () {
                             Navigator.of(context).pop();
@@ -948,6 +950,7 @@ class _StoryViewerState extends State<StoryViewer>
               'assets/icons/visibility.svg',
               width: 22,
               height: 22,
+              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
             ),
             tooltip: 'Story viewers',
             onPressed: () => _showViewersList(story),
@@ -959,6 +962,7 @@ class _StoryViewerState extends State<StoryViewer>
             'assets/icons/close.svg',
             width: 24,
             height: 24,
+            colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
           ),
         ),
       ],

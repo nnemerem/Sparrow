@@ -12,6 +12,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/post_audience.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/presentation/components/manage_tags_sheet.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
@@ -210,20 +212,40 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _loadPost() async {
-    try {
-      final response = await SupabaseService().client
-          .from(SparrowConstants.tableChirps)
-          .select('''
+  /// Reads the post, dropping the people-tag embed when the deployed
+  /// database predates `post_tags`.
+  Future<Map<String, dynamic>> _fetchPost() async {
+    const baseColumns = '''
             *,
             profiles:user_id (id, username, display_name, avatar_url),
             flutters:post_likes (count),
             comments:post_comments (count),
-            is_liked:post_likes (user_id),
-            post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
-          ''')
+            is_liked:post_likes (user_id)
+          ''';
+    const tagColumns = '''
+            , post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
+          ''';
+    try {
+      return await SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select('$baseColumns$tagColumns')
           .eq('id', widget.chirpId)
           .single();
+    } on Object catch (error) {
+      if (!isMissingSchemaError(error)) rethrow;
+      return SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select(baseColumns)
+          .eq('id', widget.chirpId)
+          .single();
+    }
+  }
+
+  Future<void> _loadPost() async {
+    try {
+      final response = await _fetchPost();
 
       final post = Map<String, dynamic>.from(response);
       final currentUserId = SupabaseService().currentUser?.id;
@@ -835,6 +857,9 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                   // People tags
                   _buildTaggedSection(),
 
+                  // Audience
+                  _buildAudienceRow(),
+
                   // Comments preview
                   if (commentsCount > 0)
                     Padding(
@@ -1190,6 +1215,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               'assets/icons/comment.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: () {
               setState(() => _showAllComments = !_showAllComments);
@@ -1203,6 +1229,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               'assets/icons/send.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: _onShare,
             padding: EdgeInsets.zero,
@@ -1234,6 +1261,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
               _isSaved ? 'assets/icons/bookmark_filled.svg' : 'assets/icons/bookmark.svg',
               width: 28,
               height: 28,
+              colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
             ),
             onPressed: _onSave,
             padding: EdgeInsets.zero,
@@ -1453,6 +1481,25 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
     });
   }
 
+  Widget _buildAudienceRow() {
+    final label = postAudienceBadge(_chirp?['audience']?.toString());
+    if (label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.lock_outline, size: 14, color: SparrowColors.textTertiary),
+          const SizedBox(width: 6),
+          Text(
+            '$label only',
+            style: const TextStyle(color: SparrowColors.textSecondary, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTaggedSection() {
     final post = _chirp;
     if (post == null) return const SizedBox.shrink();
@@ -1582,7 +1629,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: SvgPicture.asset('assets/icons/link.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/link.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Copy link'),
                 onTap: () {
                   Navigator.of(context).pop();
@@ -1590,7 +1637,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 },
               ),
               ListTile(
-                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/flag.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Report'),
                 onTap: () {
                   final rootNavigator = Navigator.of(context, rootNavigator: true);
@@ -1606,7 +1653,7 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                 },
               ),
               ListTile(
-                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24),
+                leading: SvgPicture.asset('assets/icons/bookmark.svg', width: 24, height: 24, colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn)),
                 title: const Text('Add to collection'),
                 onTap: () {
                   Navigator.of(context).pop();

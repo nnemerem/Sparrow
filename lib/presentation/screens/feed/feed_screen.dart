@@ -12,6 +12,7 @@ import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/feed_pagination.dart';
 import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 import 'package:sparrow/core/utils/user_like_filter.dart';
 import 'package:sparrow/presentation/components/story_ring.dart';
 import 'package:sparrow/presentation/components/chirp_card.dart';
@@ -310,23 +311,45 @@ class _FeedScreenState extends State<FeedScreen>
         }
 
         if (accountIds.isNotEmpty) {
-          var query = SupabaseService().client
-              .from(SparrowConstants.tableChirps)
-              .select('''
+          // People tags are an additive embed: a deployed database that predates
+          // `post_tags` rejects the whole select, so retry without it rather
+          // than showing an empty feed.
+          const baseColumns = '''
                 *,
                 profiles:user_id (id, username, display_name, avatar_url),
                 flutters:post_likes (count),
                 comments:post_comments (count),
-                is_liked:post_likes (user_id),
-                post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
-              ''')
-              .inFilter('user_id', accountIds.toList());
+                is_liked:post_likes (user_id)
+              ''';
+          const tagColumns = '''
+                , post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
+              ''';
           final after = request.after;
-          if (after != null) query = query.or(feedKeysetFilter(after));
-          final response = await query
-              .order('created_at', ascending: false)
-              .order('id', ascending: false)
-              .limit(request.limit);
+          List<dynamic> response;
+          try {
+            var query = SupabaseService()
+                .client
+                .from(SparrowConstants.tableChirps)
+                .select('$baseColumns$tagColumns')
+                .inFilter('user_id', accountIds.toList());
+            if (after != null) query = query.or(feedKeysetFilter(after));
+            response = await query
+                .order('created_at', ascending: false)
+                .order('id', ascending: false)
+                .limit(request.limit);
+          } on Object catch (error) {
+            if (!isMissingSchemaError(error)) rethrow;
+            var query = SupabaseService()
+                .client
+                .from(SparrowConstants.tableChirps)
+                .select(baseColumns)
+                .inFilter('user_id', accountIds.toList());
+            if (after != null) query = query.or(feedKeysetFilter(after));
+            response = await query
+                .order('created_at', ascending: false)
+                .order('id', ascending: false)
+                .limit(request.limit);
+          }
           fetchedPosts = List<Map<String, dynamic>>.from(response);
         }
       }

@@ -11,6 +11,7 @@ import 'package:sparrow/core/services/app_preferences_service.dart';
 import 'package:sparrow/services/supabase_service.dart';
 import 'package:sparrow/core/utils/guest_mode.dart';
 import 'package:sparrow/core/utils/relation_count.dart';
+import 'package:sparrow/core/utils/schema_drift.dart';
 
 class SearchScreen extends StatefulWidget {
   final String initialQuery;
@@ -122,6 +123,36 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  /// Searches post captions, dropping the people-tag embed when the deployed
+  /// database predates `post_tags`.
+  Future<List<dynamic>> _searchPosts(String query) async {
+    const baseColumns = '''
+              *,
+              profiles:user_id (id, username, display_name, avatar_url),
+              flutters:post_likes (count),
+              comments:post_comments (count)
+            ''';
+    const tagColumns = '''
+              , post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
+            ''';
+    try {
+      return await SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select('$baseColumns$tagColumns')
+          .ilike('caption', '%$query%')
+          .limit(20);
+    } on Object catch (error) {
+      if (!isMissingSchemaError(error)) rethrow;
+      return SupabaseService()
+          .client
+          .from(SparrowConstants.tableChirps)
+          .select(baseColumns)
+          .ilike('caption', '%$query%')
+          .limit(20);
+    }
+  }
+
   /// Load suggested accounts + trending posts for the "For You" discovery view.
   Future<void> _loadDiscovery() async {
     if (GuestMode.isGuestMode) return;
@@ -195,17 +226,7 @@ class _SearchScreenState extends State<SearchScreen> {
             .select()
             .ilike('username', '%$trimmed%')
             .limit(20),
-        SupabaseService().client
-            .from(SparrowConstants.tableChirps)
-            .select('''
-              *,
-              profiles:user_id (id, username, display_name, avatar_url),
-              flutters:post_likes (count),
-              comments:post_comments (count),
-              post_tags (user_id, profiles:user_id (username, display_name, avatar_url))
-            ''')
-            .ilike('caption', '%$trimmed%')
-            .limit(20),
+        _searchPosts(trimmed),
         SupabaseService().client
             .from(SparrowConstants.tableReels)
             .select('''
@@ -331,6 +352,7 @@ class _SearchScreenState extends State<SearchScreen> {
             'assets/icons/arrow_back.svg',
             width: 24,
             height: 24,
+            colorFilter: ColorFilter.mode(SparrowColors.textPrimary, BlendMode.srcIn),
           ),
           onPressed: () => context.pop(),
         ),
