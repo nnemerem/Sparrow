@@ -12,6 +12,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:sparrow/config/theme.dart';
 import 'package:sparrow/config/animated_emoji.dart';
 import 'package:sparrow/config/constants.dart';
+import 'package:sparrow/core/utils/post_audience.dart';
 import 'package:sparrow/core/utils/post_tags.dart';
 import 'package:sparrow/presentation/components/manage_tags_sheet.dart';
 import 'package:sparrow/presentation/components/sparrow_media_image.dart';
@@ -835,6 +836,9 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
                   // People tags
                   _buildTaggedSection(),
 
+                  // Audience
+                  _buildAudienceRow(),
+
                   // Comments preview
                   if (commentsCount > 0)
                     Padding(
@@ -1451,6 +1455,25 @@ class _ChirpDetailScreenState extends State<ChirpDetailScreen> {
         controller.dispose();
       }
     });
+  }
+
+  Widget _buildAudienceRow() {
+    final label = postAudienceBadge(_chirp?['audience']?.toString());
+    if (label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.lock_outline, size: 14, color: SparrowColors.textTertiary),
+          const SizedBox(width: 6),
+          Text(
+            '$label only',
+            style: const TextStyle(color: SparrowColors.textSecondary, fontSize: 12),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildTaggedSection() {
