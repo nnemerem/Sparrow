@@ -61,8 +61,9 @@ void main() {
     await tester.tap(find.text('Create highlight'));
     await tester.pumpAndSettle();
 
-    expect(savedTitle, 'Studio days', 'the title is trimmed before saving');
-    expect(savedIds, ['s1', 's2'], 'picked stories are sent in pick order');
+    // The title is trimmed and stories are sent in pick order.
+    expect(savedTitle, 'Studio days');
+    expect(savedIds, ['s1', 's2']);
   });
 
   testWidgets('refuses an empty title', (tester) async {
@@ -92,7 +93,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Could not save the highlight. Try again.'), findsOneWidget);
-    expect(find.text('Create highlight'), findsOneWidget, reason: 'the edit is kept');
+    expect(find.text('Create highlight'), findsOneWidget);
   });
 
   testWidgets('edits an existing highlight and can delete it', (tester) async {
